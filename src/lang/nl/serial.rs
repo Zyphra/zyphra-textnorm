@@ -23,70 +23,71 @@ fn number(s: &str) -> Vec<Reading> {
     }
     out
 }
-fn version(s: &str) -> Vec<Reading> {
-    let mut out = vec![(String::new(), 0.0)];
-    for part in s.split('.') {
-        let mut next = Vec::new();
-        for (a, aw) in &out {
-            for (b, bw) in number(part) {
-                next.push((if a.is_empty() { b } else { format!("{a} punt {b}") }, aw + bw));
-            }
+fn version(s: &str, words: &mut String) -> Option<f64> {
+    let mut weight = 0.0;
+    for (i, part) in s.split('.').enumerate() {
+        let (word, extra) = super::numeric::cheapest(number(part))?;
+        if i != 0 {
+            words.push_str(" punt ");
         }
-        out = next;
+        words.push_str(&word);
+        weight += extra;
     }
-    out
+    Some(weight)
 }
-fn segment(s: &str) -> Vec<Reading> {
-    if s.is_empty() {
-        return vec![];
-    }
-    let mut runs = Vec::new();
+fn segment(s: &str, words: &mut String) -> Option<f64> {
+    let mut runs = 0;
+    let mut weight = 0.0;
     let mut start = 0;
     let mut last = None;
     for (i, c) in s.char_indices() {
         let alpha = c.is_ascii_alphabetic();
         if !alpha && !c.is_ascii_digit() && c != '.' {
-            return vec![];
+            return None;
         }
         if let Some(prev) = last {
             if alpha != prev {
-                runs.push((&s[start..i], prev));
+                // A segment accepts at most three alternating letter/number runs.
+                if runs == 2 {
+                    return None;
+                }
+                if prev {
+                    words.push_str(&s[start..i]);
+                } else {
+                    weight += version(&s[start..i], words)?;
+                }
+                words.push(' ');
+                runs += 1;
                 start = i;
             }
         }
         last = Some(alpha);
     }
-    runs.push((&s[start..], last.unwrap()));
-    if runs.len() > 3 {
-        return vec![];
+    if last? {
+        words.push_str(&s[start..]);
+    } else {
+        weight += version(&s[start..], words)?;
     }
-    let mut out = vec![(String::new(), 0.0)];
-    for (run, alpha) in runs {
-        let choices = if alpha { vec![(run.to_owned(), 0.0)] } else { version(run) };
-        let mut next = Vec::new();
-        for (a, aw) in &out {
-            for (b, bw) in &choices {
-                next.push((if a.is_empty() { b.clone() } else { format!("{a} {b}") }, aw + bw));
-            }
-        }
-        out = next;
-    }
-    out
+    Some(weight)
 }
 pub(super) fn parse(s: &str) -> Vec<Reading> {
     let mut out = Vec::new();
     if s.chars().any(|c| c.is_ascii_digit()) {
-        let mut result = vec![(String::new(), 0.0)];
-        for part in s.split(['-', '/', ':', '_']) {
-            let mut next = Vec::new();
-            for (a, aw) in &result {
-                for (b, bw) in segment(part) {
-                    next.push((if a.is_empty() { b } else { format!("{a} {b}") }, aw + bw));
-                }
+        let mut words = String::new();
+        let mut weight = 0.0;
+        if s.split(['-', '/', ':', '_']).all(|part| {
+            if !words.is_empty() {
+                words.push(' ');
             }
-            result = next;
+            if let Some(extra) = segment(part, &mut words) {
+                weight += extra;
+                true
+            } else {
+                false
+            }
+        }) {
+            out.push((words, weight));
         }
-        out.extend(result);
     }
     let mut chars = s.chars();
     if let Some(c) = chars.next().filter(|c| c.is_ascii_alphabetic()) {
@@ -104,4 +105,18 @@ pub(super) fn parse(s: &str) -> Vec<Reading> {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambiguous_years_inside_versions_and_lists() {
+        assert_eq!(parse("v1100.1100.1100"), [("v elfhonderd punt elfhonderd punt elfhonderd".into(), 0.0)]);
+        assert_eq!(
+            super::super::numeric::cardinal("1100,1100,1100"),
+            [("elfhonderd, elfhonderd, elfhonderd".into(), 0.95)]
+        );
+    }
 }

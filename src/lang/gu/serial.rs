@@ -122,61 +122,60 @@ fn segment(s: &str) -> Vec<(String, Cost)> {
     }
     out
 }
-// `serial_core`: one segment followed by one or more copied delimiters and
-// segments. The input can be ambiguous (e.g. a delimiter may itself be a
-// symbol segment), so preserve every valid split and its weight.
-fn core(chars: &[char], pos: usize, count: usize, output: &str, weight: Cost, found: &mut Vec<(String, Cost)>) {
-    let mut part = String::new();
-    for end in pos + 1..=chars.len() {
-        part.push(chars[end - 1]);
-        for (spoken, cost_part) in segment(&part) {
-            let mut next = super::lazy::tag(|| {
-                let mut value = String::with_capacity(output.len() + spoken.len() + 1);
-                value.push_str(output);
-                value.push_str(&spoken);
-                value
-            });
-            if end == chars.len() {
-                if count >= 1 {
-                    found.push((next, weight + cost_part));
-                }
-            } else if matches!(chars[end], '-' | '/' | ' ') {
-                if super::lazy::building() {
-                    next.push(chars[end]);
-                }
-                core(chars, end + 1, count + 1, &next, weight + cost_part, found);
-            }
+// A segment cannot contain a delimiter, except when the delimiter itself
+// is a one-character symbol. At the start of a segment it must therefore be
+// spoken; immediately after a segment it must be copied.
+fn core(mut input: &str, lexical_ties: bool) -> Option<(String, Cost)> {
+    let mut spoken = String::new();
+    let mut weight = 0;
+    let mut has_delimiter = false;
+    loop {
+        let delimiter = ['-', '/', ' '];
+        let end = if input.starts_with(delimiter) { 1 } else { input.find(delimiter).unwrap_or(input.len()) };
+        // All pieces have independent additive costs. The serial tagger takes
+        // the first cheapest; the address graph orders equal outputs lexically.
+        // The only distinct equal minima within a piece are copied Gujarati
+        // digits vs. spoken digits, which differ at the very first character.
+        let (part, w) = segment(&input[..end]).into_iter().min_by(|a, b| {
+            a.1.cmp(&b.1).then_with(|| if lexical_ties { a.0.cmp(&b.0) } else { std::cmp::Ordering::Equal })
+        })?;
+        weight += w;
+        if super::lazy::building() {
+            spoken.push_str(&part);
         }
+        let Some(&sep) = input.as_bytes().get(end) else { break };
+        if !matches!(sep, b'-' | b'/' | b' ') {
+            return None;
+        }
+        has_delimiter = true;
+        if super::lazy::building() {
+            spoken.push(sep as char);
+        }
+        input = &input[end + 1..];
     }
+    has_delimiter.then_some((spoken, weight))
 }
-fn core_readings(s: &str) -> Vec<(String, Cost)> {
+fn core_readings(s: &str, lexical_ties: bool) -> Vec<(String, Cost)> {
+    let mut found = Vec::new();
+    if s.contains(['-', '/', ' ']) {
+        found.extend(core(s, lexical_ties));
+    }
+    let mut glued = String::new();
     let mut previous = None;
-    let mut has_boundary = false;
-    for c in s.chars() {
-        has_boundary |= matches!(c, '-' | '/' | ' ');
-        if let Some(p) = previous {
-            has_boundary |= (alpha(p) && numbers::digit(c).is_some()) || (numbers::digit(p).is_some() && alpha(c));
+    let mut start = 0;
+    for (i, c) in s.char_indices() {
+        if previous
+            .is_some_and(|p| (alpha(p) && numbers::digit(c).is_some()) || (numbers::digit(p).is_some() && alpha(c)))
+        {
+            glued.push_str(&s[start..i]);
+            glued.push(' ');
+            start = i;
         }
         previous = Some(c);
     }
-    if !has_boundary {
-        return Vec::new();
-    }
-    let input: Vec<char> = s.chars().collect();
-    let mut found = Vec::new();
-    core(&input, 0, 0, "", 0, &mut found);
-    let mut glued = Vec::with_capacity(input.len() * 2);
-    for (i, c) in input.iter().copied().enumerate() {
-        if i > 0
-            && ((alpha(input[i - 1]) && numbers::digit(c).is_some())
-                || (numbers::digit(input[i - 1]).is_some() && alpha(c)))
-        {
-            glued.push(' ');
-        }
-        glued.push(c);
-    }
-    if glued != input {
-        core(&glued, 0, 0, "", 0, &mut found);
+    if start != 0 {
+        glued.push_str(&s[start..]);
+        found.extend(core(&glued, lexical_ties));
     }
     found
 }
@@ -187,7 +186,7 @@ pub(crate) fn mixed_readings(s: &str) -> Vec<(String, Cost)> {
     {
         return Vec::new();
     }
-    core_readings(s)
+    core_readings(s, true)
 }
 pub(crate) fn code_number(s: &str) -> Vec<(String, Cost)> {
     num(s)
@@ -305,28 +304,51 @@ pub fn classify(s: &str, end: usize, out: &mut Vec<Candidate>) {
     if s.contains('.') {
         let (ver, prefixed) =
             if let Some(v) = s.strip_prefix('v').or_else(|| s.strip_prefix('V')) { (v, true) } else { (s, false) };
-        let p: Vec<_> = ver.split('.').collect();
-        if (prefixed && p.len() >= 2) || (!prefixed && p.len() >= 3) {
-            let mut states = vec![(if prefixed { "વી ".to_owned() } else { String::new() }, 0)];
-            for (i, part) in p.iter().enumerate() {
-                let mut vals = numbers::graph(part);
-                if let Some(v) = numbers::digitwise(part) {
-                    vals.push((v, 0));
-                }
-                let mut next = Vec::new();
-                for (x, c) in states {
-                    for (v, w) in &vals {
-                        next.push((format!("{x}{}{v}", if i == 0 { "" } else { " ડૉટ " }), c + *w));
+        let parts = ver.split('.');
+        if parts.clone().count() >= if prefixed { 2 } else { 3 } {
+            let mut spoken = super::lazy::tag(|| if prefixed { "વી ".into() } else { String::new() });
+            let mut weight = 0;
+            let valid = parts.enumerate().all(|(i, part)| {
+                let cardinal = numbers::graph(part).into_iter().min_by_key(|(_, w)| *w);
+                let best = match cardinal {
+                    Some(best) if best.1 <= 0 => Some(best),
+                    other => numbers::digitwise(part).map(|v| (v, 0)).or(other),
+                };
+                let Some((v, w)) = best else { return false };
+                if super::lazy::building() {
+                    if i != 0 {
+                        spoken.push_str(" ડૉટ ");
                     }
+                    spoken.push_str(&v);
                 }
-                states = next;
-            }
-            for (v, c) in states {
-                emit(out, end, v, c);
+                weight += w;
+                true
+            });
+            if valid {
+                emit(out, end, spoken, weight);
             }
         }
     }
-    for (value, cost) in core_readings(s) {
+    for (value, cost) in core_readings(s, false) {
         emit(out, end, value, cost);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn serial_products_keep_only_winners() {
+        let mut out = Vec::new();
+        classify("v1.12.1.12.1.12", 1, &mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].cost, cost(1.11) + 3 * cost(-0.1));
+        assert_eq!(out[0].tag, "name: \"વી એક ડૉટ બાર ડૉટ એક ડૉટ બાર ડૉટ એક ડૉટ બાર\"");
+        // A delimiter can be a symbol in segment position.
+        assert_eq!(core("A---B", false).unwrap().0, format!("{}-હાઇફન-{}", letter('A').unwrap(), letter('B').unwrap()));
+        // A run of four Gujarati digits can be read or copied at equal cost.
+        assert_eq!(core("A-૧૨૩૪", false).unwrap().0, format!("{}-એક બે ત્રણ ચાર", letter('A').unwrap()));
+        assert_eq!(core_readings("A-૧૨૩૪-૧૨૩૪-૧૨૩૪", true).len(), 2);
     }
 }

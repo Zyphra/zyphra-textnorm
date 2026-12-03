@@ -3,6 +3,13 @@ use super::cardinal;
 
 pub(super) type Reading = (String, f64);
 
+/// All choices of a numeric component take the same lattice transition.
+/// A product of independent components needs only the first cheapest choice
+/// of each, not every combination. Compare in the lattice's weight units.
+pub(super) fn cheapest(readings: Vec<Reading>) -> Option<Reading> {
+    readings.into_iter().min_by_key(|(_, w)| crate::text::cost(*w))
+}
+
 pub(super) fn integer(s: &str) -> Vec<Reading> {
     if !s.bytes().any(|b| matches!(b, b'.' | b' ')) {
         return cardinal::paths(s);
@@ -85,19 +92,17 @@ pub(super) fn cardinal(s: &str) -> Vec<Reading> {
             }
         }
     }
-    let list: Vec<_> = s.split(',').collect();
-    if list.len() >= 3 {
-        let mut readings = vec![(String::new(), 0.95)];
-        for part in list {
-            let mut next = Vec::new();
-            for (a, aw) in &readings {
-                for (b, bw) in integer(part) {
-                    next.push((if a.is_empty() { b } else { format!("{a}, {b}") }, aw + bw));
-                }
+    let mut list = s.split(',');
+    if list.clone().nth(2).is_some() {
+        let joined = list.try_fold((String::new(), 0.95), |(mut words, weight), part| {
+            let (word, extra) = cheapest(integer(part))?;
+            if !words.is_empty() {
+                words.push_str(", ");
             }
-            readings = next;
-        }
-        result.extend(readings);
+            words.push_str(&word);
+            Some((words, weight + extra))
+        });
+        result.extend(joined);
     }
     for (i, c) in s.char_indices().filter(|(_, c)| matches!(c, '-' | '–' | '—')) {
         let left = s[..i].trim_end_matches(crate::text::is_nemo_space);

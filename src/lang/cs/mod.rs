@@ -122,13 +122,9 @@ fn tag(s: &str) -> String {
     tag
 }
 fn offer(out: &mut Vec<Candidate>, end: usize, value: String, weight: f64, rank: i32) {
-    if !value.contains("jeden milion") && !value.contains("jedna miliarda") {
-        out.push(Candidate { end, cost: cost(weight), rank, tag: tag(&value) });
-    } else {
-        for (value, extra) in alternatives::scale_paths(&value) {
-            out.push(Candidate { end, cost: cost(weight + extra), rank, tag: tag(&value) })
-        }
-    }
+    // Dropping a singular scale word costs +0.1. Rewriting a nested
+    // decimal or leading zero increases rank. Neither can beat this same span.
+    out.push(Candidate { end, cost: cost(weight), rank, tag: tag(&value) });
 }
 /// An alphabetic whitespace-delimited word with no matching lexical head
 /// cannot start any semiotic branch, including a multiword contextual one.
@@ -223,9 +219,6 @@ impl Union {
         let mut all_digits = true;
         let mut cardinal_alphabet = true;
         let mut digit_count = 0usize;
-        let mut digit_run = 0usize;
-        let mut run_starts_zero = false;
-        let mut has_leading_run = false;
         let mut has_alpha = false;
         let mut has_dash = false;
         let mut has_power = false;
@@ -249,22 +242,12 @@ impl Union {
                     break;
                 }
             }
-            let first = out.len();
             s.push(c);
             has_digit |= c.is_ascii_digit();
             all_digits &= c.is_ascii_digit();
             cardinal_alphabet &=
                 c.is_ascii_digit() || matches!(c, ' ' | '.' | '\u{a0}' | '\u{202f}' | '-' | '−' | '–' | '—');
-            if c.is_ascii_digit() {
-                digit_count += 1;
-                if digit_run == 0 {
-                    run_starts_zero = c == '0';
-                }
-                digit_run += 1;
-                has_leading_run |= run_starts_zero && digit_run >= 3;
-            } else {
-                digit_run = 0;
-            }
+            digit_count += usize::from(c.is_ascii_digit());
             has_alpha |= c.is_ascii_alphabetic();
             has_dash |= matches!(c, '-' | '–' | '—');
             has_power |= c == '^';
@@ -326,9 +309,7 @@ impl Union {
             }
             if has_colon {
                 if let Some(v) = datetime::time(&s) {
-                    for (i, v) in alternatives::midnight_paths(&v).into_iter().enumerate() {
-                        offer(out, end, v, 2.03, 3 + i as i32)
-                    }
+                    offer(out, end, v, 2.03, 3)
                 }
             }
             if has_digit && (has_decimal || has_slash || has_dash || datetime::possible_era_end(c)) {
@@ -337,14 +318,12 @@ impl Union {
                 }
                 if has_decimal || has_dash {
                     if let Some((year, month, day)) = datetime::iso(&s) {
-                        for (year, w) in alternatives::scale_paths(&year) {
-                            out.push(Candidate {
-                                end,
-                                cost: cost(2.04 + w),
-                                rank: 5,
-                                tag: format!("date {{ year: \"{year}\" month: \"{month}\" day: \"{day}\" }}"),
-                            })
-                        }
+                        out.push(Candidate {
+                            end,
+                            cost: cost(2.04),
+                            rank: 5,
+                            tag: format!("date {{ year: \"{year}\" month: \"{month}\" day: \"{day}\" }}"),
+                        });
                     }
                 }
             }
@@ -412,34 +391,6 @@ impl Union {
                 if has_zero {
                     if let Some(v) = alternatives::leading_zero_path(&s) {
                         offer(out, end, v, 2.10, 12)
-                    }
-                }
-            }
-            if has_leading_run || (has_digit && has_decimal) {
-                let last = out.len();
-                for index in first..last {
-                    let candidate = out[index].clone();
-                    let zero_paths = if has_leading_run {
-                        alternatives::nested_leading_zero_paths(&s, &candidate.tag)
-                    } else {
-                        vec![candidate.tag.clone()]
-                    };
-                    for zero_tag in zero_paths {
-                        if has_decimal {
-                            for tag in alternatives::nested_decimal_paths(&s, &zero_tag) {
-                                if tag != candidate.tag {
-                                    let mut alt = candidate.clone();
-                                    alt.rank += 1;
-                                    alt.tag = tag;
-                                    out.push(alt)
-                                }
-                            }
-                        } else if zero_tag != candidate.tag {
-                            let mut alt = candidate.clone();
-                            alt.rank += 1;
-                            alt.tag = zero_tag;
-                            out.push(alt)
-                        }
                     }
                 }
             }

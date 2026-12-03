@@ -47,7 +47,7 @@ struct HindiPunctuation(Punctuation);
 impl Classifier for HindiPunctuation {
     fn candidates(&self, text: &[char], start: usize, out: &mut Vec<Candidate>) {
         let begin = out.len();
-        self.0.spans(text, start, out);
+        self.0.candidates(text, start, out);
         out[begin..].sort_by_key(|c| c.end);
         let mut i = begin;
         while i < out.len() {
@@ -59,6 +59,9 @@ impl Classifier for HindiPunctuation {
                 i += 1;
             }
         }
+    }
+    fn materialize(&self, text: &[char], start: usize, c: &mut Candidate) {
+        self.0.materialize(text, start, c);
     }
 }
 struct Union {

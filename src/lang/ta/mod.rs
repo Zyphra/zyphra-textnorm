@@ -205,6 +205,9 @@ impl Classifier for TamilPunct {
             }
         }
     }
+    fn materialize(&self, text: &[char], start: usize, c: &mut Candidate) {
+        self.0.materialize(text, start, c);
+    }
 }
 pub fn grammar() -> &'static dyn Grammar {
     &*GRAMMAR

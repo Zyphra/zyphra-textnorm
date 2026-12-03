@@ -22,26 +22,24 @@ fn ser(t: &Dict) -> String {
 /// One ordering of a split: `None` when no path exists.
 pub fn verbalize(ordering: &[Dict]) -> Option<String> {
     let n = ordering.len();
-    // per-token cheapest output (None: this ordering of the token has no path)
-    let single: Vec<Option<(String, Cost)>> = ordering
-        .iter()
-        .map(|t| match t.as_slice() {
-            [(k, Value::Dict(body))] if k == "tokens" => super::verbalize_body(body),
-            _ => None,
-        })
-        .collect();
-    // best[k]: cheapest verbalization of tokens[..k]: (cost, -crossed tokens, pieces)
-    let mut best: Vec<Option<(Cost, i64, Vec<String>)>> = vec![None; n + 1];
-    best[0] = Some((0, 0, Vec::new()));
-    let better =
-        |old: &Option<(Cost, i64, Vec<String>)>, c: Cost, x: i64| old.as_ref().is_none_or(|o| (c, x) < (o.0, o.1));
+    // Keep the last piece and its predecessor, not a copy of the entire
+    // spoken prefix at every token between two fractions.
+    struct Step {
+        key: (Cost, i64), // cost, then negative number of crossed tokens
+        from: usize,
+        piece: String,
+    }
+    let mut best: Vec<Option<Step>> = (0..=n).map(|_| None).collect();
+    best[0] = Some(Step { key: (0, 0), from: 0, piece: String::new() });
     for k in 0..n {
-        let Some((c0, x0, p0)) = best[k].clone() else { continue };
-        if let Some((s, c)) = &single[k] {
-            if better(&best[k + 1], c0 + c, x0) {
-                let mut p = p0.clone();
-                p.push(s.clone());
-                best[k + 1] = Some((c0 + c, x0, p));
+        let Some((c0, x0)) = best[k].as_ref().map(|s| s.key) else { continue };
+        if let [(name, Value::Dict(body))] = ordering[k].as_slice()
+            && name == "tokens"
+            && let Some((piece, cost)) = super::verbalize_body(body)
+        {
+            let key = (c0 + cost, x0);
+            if best[k + 1].as_ref().is_none_or(|old| key < old.key) {
+                best[k + 1] = Some(Step { key, from: k, piece });
             }
         }
         let Some(fi) = fraction_fields(&ordering[k]) else { continue };
@@ -51,24 +49,32 @@ pub fn verbalize(ordering: &[Dict]) -> Option<String> {
             let sj = ser(&ordering[j]);
             if let Some(fj) = fraction_fields(&ordering[j]) {
                 if let Some((num_end, den)) = end(fj, &sj) {
-                    let mut value = any.clone();
-                    value.push_str(&sj[..num_end]);
-                    let (num, nc) = change_one(&value);
-                    let mut out = head.clone();
-                    out.push_str(&fraction_default(num, den));
+                    let len = any.len();
+                    any.push_str(&sj[..num_end]);
+                    let (num, nc) = change_one(&any);
                     let c = c0 + head_cost + nc;
                     let x = x0 - (j - k + 1) as i64;
-                    if better(&best[j + 1], c, x) {
-                        let mut p = p0.clone();
-                        p.push(out);
-                        best[j + 1] = Some((c, x, p));
+                    let key = (c, x);
+                    if best[j + 1].as_ref().is_none_or(|old| key < old.key) {
+                        let mut piece = head.clone();
+                        piece.push_str(&fraction_default(num, den));
+                        best[j + 1] = Some(Step { key, from: k, piece });
                     }
+                    any.truncate(len);
                 }
             }
             any.push_str(&sj);
         }
     }
-    best[n].take().map(|(_, _, p)| p.join(" ").replace('\u{a0}', " "))
+    let mut pieces = Vec::new();
+    let mut at = n;
+    while at > 0 {
+        let step = best[at].take()?;
+        pieces.push(step.piece);
+        at = step.from;
+    }
+    pieces.reverse();
+    Some(pieces.join(" ").replace('\u{a0}', " "))
 }
 
 /// A fraction that can start a crossing: its verbalized sign/integer prefix, that prefix's weight, and the serialized

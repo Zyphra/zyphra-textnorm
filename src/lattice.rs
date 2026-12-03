@@ -198,6 +198,44 @@ const NONE: u32 = u32::MAX;
 /// `owner` of an arena entry the punctuation item pushed.
 const PUNCT: u16 = u16::MAX;
 
+// A candidate may win multiple states at its end. Only those cells and the
+// current start's atoms need to hold it; superseded and losing tags can drop.
+#[derive(Default)]
+struct Arena {
+    slots: Vec<(Candidate, u16, u8)>,
+    free: Vec<u32>,
+}
+
+impl Arena {
+    fn insert(&mut self, candidate: Candidate, owner: u16) -> u32 {
+        let entry = (candidate, owner, 1); // the atom's reference
+        if let Some(i) = self.free.pop() {
+            self.slots[i as usize] = entry;
+            i
+        } else {
+            let i = self.slots.len() as u32;
+            self.slots.push(entry);
+            i
+        }
+    }
+
+    fn release(&mut self, i: u32) {
+        if i != NONE {
+            let (candidate, _, refs) = &mut self.slots[i as usize];
+            *refs -= 1;
+            if *refs == 0 {
+                *candidate = Candidate::default();
+                self.free.push(i);
+            }
+        }
+    }
+
+    fn clear(&mut self) {
+        self.slots.clear();
+        self.free.clear();
+    }
+}
+
 /// No path through the tagger (the oracle's `FstOpError` on the empty lattice).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NoPath;
@@ -207,9 +245,7 @@ pub struct NoPath;
 struct Work {
     cells: Vec<Option<Cell>>,
     digit_count: Vec<u32>,
-    arena: Vec<Candidate>,
-    /// which classifier pushed each arena entry (`PUNCT` for the punctuation item), for `materialize`
-    owner: Vec<u16>,
+    arena: Arena,
     scratch: Vec<Candidate>,
     /// (kind, end, cost, rank, arena index)
     atoms: Vec<(Kind, usize, Cost, i64, u32)>,
@@ -245,7 +281,7 @@ impl Tagger<'_> {
     }
 
     fn best_path_in(&self, text: &[char], work: &mut Work) -> Result<Vec<Item>, NoPath> {
-        let Work { cells, digit_count, arena, owner, scratch, atoms } = work;
+        let Work { cells, digit_count, arena, scratch, atoms } = work;
         let n = text.len();
         let ns_count = self.shape.nstates();
         // A reachable cell need not permit every kind of item. In particular, a
@@ -266,7 +302,6 @@ impl Tagger<'_> {
             digit_count.push(digit_count.last().unwrap() + is_py_digit(c) as u32);
         }
         arena.clear();
-        owner.clear();
         for pos in 0..n {
             let base = pos * ns_count;
             let active_states = cells[base..base + ns_count]
@@ -299,9 +334,7 @@ impl Tagger<'_> {
                 p.candidates(text, pos, scratch);
                 for c in scratch.drain(..) {
                     if c.end > pos && c.end <= n {
-                        atoms.push((Kind::Punct, c.end, c.cost, c.rank as i64, arena.len() as u32));
-                        arena.push(c);
-                        owner.push(PUNCT);
+                        atoms.push((Kind::Punct, c.end, c.cost, c.rank as i64, arena.insert(c, PUNCT)));
                     }
                 }
             }
@@ -312,9 +345,7 @@ impl Tagger<'_> {
                     for c in scratch.drain(..) {
                         if c.end > pos && c.end <= n {
                             let rank = ci as i64 * 1000 + c.rank as i64;
-                            atoms.push((Kind::Token, c.end, c.cost, rank, arena.len() as u32));
-                            arena.push(c);
-                            owner.push(ci as u16);
+                            atoms.push((Kind::Token, c.end, c.cost, rank, arena.insert(c, ci as u16)));
                         }
                     }
                 }
@@ -335,9 +366,19 @@ impl Tagger<'_> {
                     let slot = &mut cells[end * ns_count + ns as usize];
                     match slot {
                         Some(old) if old.key() <= cand.key() => {}
-                        _ => *slot = Some(cand),
+                        _ => {
+                            if idx != NONE {
+                                arena.slots[idx as usize].2 += 1;
+                            }
+                            if let Some(old) = slot.replace(cand) {
+                                arena.release(old.item);
+                            }
+                        }
                     }
                 }
+            }
+            for &(_, _, _, _, idx) in atoms.iter() {
+                arena.release(idx);
             }
         }
 
@@ -372,9 +413,9 @@ impl Tagger<'_> {
             // each arena entry is on the path at most once (one item per start position): move it out
             let start = cell.prev_pos as usize;
             let candidate = (cell.item != NONE).then(|| {
-                let i = cell.item as usize;
-                let mut c = std::mem::take(&mut arena[i]);
-                let cl: &dyn Classifier = match owner[i] {
+                let (candidate, owner, _) = &mut arena.slots[cell.item as usize];
+                let mut c = std::mem::take(candidate);
+                let cl: &dyn Classifier = match *owner {
                     PUNCT => self.punct.expect("punct owner"),
                     ci => self.classifiers[ci as usize].as_ref(),
                 };
@@ -423,6 +464,20 @@ mod tests {
         let t = Tagger { shape, classifiers: &cls, punct: Some(&Comma) };
         let chars: Vec<char> = s.chars().collect();
         Ok(t.best_path(&chars)?.into_iter().filter_map(|i| i.candidate.map(|c| c.tag)).collect())
+    }
+
+    #[test]
+    fn overlapping_words_do_not_retain_every_losing_reading() {
+        let cls: Vec<Box<dyn Classifier>> = vec![Box::new(Word)];
+        let tagger = Tagger { shape: Shape::Cjk, classifiers: &cls, punct: None };
+        let text = ['x'; 64];
+        let mut work = Work::default();
+        let path = tagger.best_path_in(&text, &mut work).unwrap();
+        assert_eq!(path.len(), 1);
+        assert_eq!(path[0].candidate.as_ref().unwrap().tag, format!("name: \"{}\"", "x".repeat(64)));
+        // Every substring is accepted, but only one winner per end plus
+        // the current start's temporary candidates need storage.
+        assert!(work.arena.slots.len() <= 2 * text.len());
     }
 
     #[test]

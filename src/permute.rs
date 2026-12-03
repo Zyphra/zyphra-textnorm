@@ -140,13 +140,23 @@ pub fn split_orderings<'a, T>(split: &[Dict<'a>], f: &mut dyn FnMut(&[Dict<'a>])
         acc: &mut Vec<Dict<'a>>,
         f: &mut dyn FnMut(&[Dict<'a>]) -> Option<T>,
     ) -> Option<T> {
-        let Some((first, rest)) = split.split_first() else { return f(acc) };
-        first_ordering(first, &mut |ordering: &Dict<'a>| {
-            acc.push(ordering.clone());
-            let r = rec(rest, acc, f);
-            acc.pop();
-            r
-        })
+        // The split limit bounds the product of the ordering counts, not its
+        // token count. A long run of ordinary one-field names has one ordering.
+        let base = acc.len();
+        let fixed = split.iter().take_while(|d| estimate(d) == 1).count();
+        acc.extend_from_slice(&split[..fixed]);
+        let result = if let Some((first, rest)) = split[fixed..].split_first() {
+            first_ordering(first, &mut |ordering| {
+                acc.push(ordering.clone());
+                let r = rec(rest, acc, f);
+                acc.pop();
+                r
+            })
+        } else {
+            f(acc)
+        };
+        acc.truncate(base);
+        result
     }
     rec(split, &mut Vec::with_capacity(split.len()), f)
 }
@@ -235,5 +245,16 @@ mod tests {
                 " tokens { b: \"2\" a: \"1\"  }  tokens { c: \"3\"  } "
             ]
         );
+    }
+
+    #[test]
+    fn long_split_keeps_fixed_tokens_around_an_ambiguous_token() {
+        let mut tokens = vec![vec![("name".into(), s("first"))]; 4096];
+        tokens.push(vec![("a".into(), s("1")), ("b".into(), s("2"))]);
+        tokens.push(vec![("name".into(), s("last"))]);
+        let found = split_orderings(&tokens, &mut |order| {
+            (order[4096][0].0 == "b").then(|| (order.len(), order[0].clone(), order[4097].clone()))
+        });
+        assert_eq!(found, Some((tokens.len(), tokens[0].clone(), tokens[4097].clone())));
     }
 }

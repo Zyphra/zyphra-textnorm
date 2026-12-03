@@ -71,11 +71,17 @@ The Gujarati address graph keeps one cheapest suffix per input position, not eve
 around an address keyword. All its readings of a span have the same lattice transition and rank. On equal cost,
 materialization chooses the lexically first complete raw output; comparing suffixes preserves that choice under
 a common prefix.
+For serial and list grammars, independent components with additive weights can each choose their first cheapest
+reading. If the branch uses enumeration order as a *numeric rank*, preserve it too: Polish dotted serials count
+earlier segmentations without constructing their text.
 
 The top-level `shape` enforces how tokens, punct items and whitespace runs may follow each other.
 The lattice skips recognition for an item kind only when no reachable automaton state can consume it.
 For example, a separated chunk cannot consume a second token before whitespace; this does not restrict
 spaces *inside* a single candidate span.
+Arena slots belong to the current start's candidates and to winning cells. Once neither references a slot, its
+tag is dropped and the slot can be reused. Punctuation runs still offer every accepted prefix, but the shared
+punctuation classifier writes only the selected tag.
 
 A successful parser must account for its entire candidate span, not silently ignore unparsed fields. For example,
 Russian `1 мая 2024 г. важный текст` ends the date after `г.` and retains the following prose; recognizing the valid

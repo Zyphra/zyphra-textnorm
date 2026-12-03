@@ -356,11 +356,9 @@ impl<const N: u8> Branch<N> {
                 continue;
             }
             if N == 12 {
-                let mut rank = 0;
-                serial::recognize(&s, |extra| {
+                if let Some((_, extra, rank)) = serial::best(&s, false) {
                     out.push(Candidate { end, cost: cost(2.0) + cost(extra), rank, tag: String::new() });
-                    rank += 1;
-                });
+                }
                 continue;
             }
             if N == 3 {
@@ -392,7 +390,7 @@ impl<const N: u8> Branch<N> {
                 9 => (1.10, numeric::card(&s)),
                 10 => (1.11, context::electronic(&s)),
                 11 => (1.11, context::telephone(&s)),
-                _ => (2.0, serial::serial(&s)),
+                _ => unreachable!("serial and word branches handled above"),
             };
             for (rank, (word, extra)) in values.into_iter().enumerate() {
                 out.push(Candidate {
@@ -454,7 +452,7 @@ impl<const N: u8> Classifier for Branch<N> {
                 5 => quantities::simple_measure_words(&word),
                 9 if simple_cardinal(&word) == Some(true) => numeric::simple_cardinal_words(&word),
                 9 => numeric::card(&word).into_iter().nth(candidate.rank as usize).map(|(spoken, _)| spoken),
-                12 => serial::serial(&word).into_iter().nth(candidate.rank as usize).map(|(spoken, _)| spoken),
+                12 => serial::best(&word, true).map(|(spoken, _, _)| spoken),
                 _ => None,
             };
             if let Some(spoken) = spoken {

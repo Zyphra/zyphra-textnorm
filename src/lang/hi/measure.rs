@@ -363,7 +363,7 @@ fn classify_address(s: &str, end: usize, out: &mut Vec<Candidate>) {
     }
 
     if address_context(s) {
-        for (value, weight) in address_paths(s) {
+        if let Some((value, weight)) = address_path(s) {
             out.push(Candidate {
                 end,
                 cost: cost(1.1) + weight,
@@ -408,13 +408,14 @@ fn address_context(s: &str) -> bool {
     })
 }
 
-fn address_paths(s: &str) -> Vec<(String, Cost)> {
-    let mut paths: Vec<Vec<(String, Cost)>> = (0..=s.len()).map(|_| Vec::new()).collect();
-    paths[0].push((String::new(), 0));
+fn address_path(s: &str) -> Option<(String, Cost)> {
+    // Future edges depend only on the input offset. On equal cost the
+    // lattice picks the first emitted address, so retain that predecessor.
+    let mut paths: Vec<Option<(Cost, usize, String)>> = (0..=s.len()).map(|_| None).collect();
+    paths[0] = Some((0, 0, String::new()));
+    let last_digit = s.rfind(super::numbers::is_digit);
     for (i, c) in s.char_indices() {
-        if paths[i].is_empty() {
-            continue;
-        }
+        let Some((base, _, _)) = paths[i] else { continue };
         let mut edges: Vec<(usize, String, Cost)> = Vec::new();
         if c == ' ' {
             edges.push((i + 1, super::lazy::tag(|| " ".to_owned()), 0));
@@ -484,8 +485,15 @@ fn address_paths(s: &str) -> Vec<(String, Cost)> {
                 }
             }
         }
-        if c.is_ascii_alphanumeric() || super::numbers::is_digit(c) || ('\u{0900}'..='\u{097f}').contains(&c) {
+        if last_digit.is_some_and(|last| i <= last)
+            && (c.is_ascii_alphanumeric() || super::numbers::is_digit(c) || ('\u{0900}'..='\u{097f}').contains(&c))
+        {
+            let mut has_digit = false;
             for (offset, ch) in s[i..].char_indices() {
+                has_digit |= super::numbers::is_digit(ch);
+                if !has_digit {
+                    continue;
+                }
                 let end = i + offset + ch.len_utf8();
                 for (value, weight) in super::serial::mixed(&s[i..end]) {
                     edges.push((end, super::lazy::tag(|| format!(" {value}")), weight));
@@ -509,19 +517,34 @@ fn address_paths(s: &str) -> Vec<(String, Cost)> {
                 edges.push((end, super::lazy::tag(|| format!(" {}", &s[i..end])), cost(0.1)));
             }
         }
-        let current = std::mem::take(&mut paths[i]);
         for (end, value, weight) in edges {
-            for (prefix, old_weight) in &current {
-                let new_weight = old_weight + weight;
-                if paths[end].first().is_some_and(|(_, best)| new_weight > *best) {
-                    continue;
-                }
-                if paths[end].first().is_some_and(|(_, best)| new_weight < *best) {
-                    paths[end].clear();
-                }
-                paths[end].push((super::lazy::tag(|| format!("{prefix}{value}")), new_weight));
+            let weight = base + weight;
+            if paths[end].as_ref().is_none_or(|(best, _, _)| weight < *best) {
+                paths[end] = Some((weight, i, value));
             }
         }
     }
-    std::mem::take(&mut paths[s.len()])
+    let weight = paths[s.len()].as_ref()?.0;
+    let value = super::lazy::tag(|| {
+        let mut pieces = Vec::new();
+        let mut at = s.len();
+        while at != 0 {
+            let (_, from, piece) = paths[at].take().unwrap();
+            pieces.push(piece);
+            at = from;
+        }
+        pieces.reverse();
+        pieces.concat()
+    });
+    Some((value, weight))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn first_tied_latin_address_reading_keeps_the_whole_word() {
+        assert_eq!(address_path("ABCDEFG रोड"), Some((" ABCDEFG  रोड".into(), cost(0.1))));
+    }
 }

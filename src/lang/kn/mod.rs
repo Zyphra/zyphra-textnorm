@@ -51,6 +51,9 @@ impl Classifier for KnPunctuation {
             }
         }
     }
+    fn materialize(&self, text: &[char], start: usize, c: &mut Candidate) {
+        self.0.materialize(text, start, c);
+    }
 }
 /// A token in this grammar can only touch another token through a punctuation
 /// item or whitespace. In particular, Kannada vowel signs are not boundaries.

@@ -124,6 +124,24 @@ fn segment(s: &str) -> Vec<(String, Cost)> {
     out
 }
 
+// Each segment contributes an independent cost. The first minimum of
+// each segment gives the first minimum of the original Cartesian product.
+fn joined<'a>(pieces: impl Iterator<Item = &'a str>, separator: char) -> Option<(String, Cost)> {
+    let mut text = String::new();
+    let mut weight = 0;
+    for (i, piece) in pieces.enumerate() {
+        let (word, w) = segment(piece).into_iter().min_by_key(|(_, w)| *w)?;
+        weight += w;
+        if super::lazy::building() {
+            if i != 0 {
+                text.push(separator);
+            }
+            text.push_str(&word);
+        }
+    }
+    Some((text, weight))
+}
+
 fn power_base_word(s: &str) -> Vec<(String, Cost)> {
     if !s.is_empty() && s.chars().all(|c| numbers::digit(c).is_some()) {
         return num(s);
@@ -261,39 +279,8 @@ pub fn classify(s: &str, end: usize, out: &mut Vec<Candidate>) {
     for delim in ['-', '/', ' '] {
         if s.contains(delim) {
             has_delim = true;
-            let parts: Vec<&str> = s.split(delim).collect();
-            if parts.len() >= 2 && parts.iter().all(|p| !p.is_empty()) {
-                let mut segment_options: Vec<Vec<(String, Cost)>> = Vec::new();
-                for p in parts {
-                    let segs = segment(p);
-                    if segs.is_empty() {
-                        segment_options.clear();
-                        break;
-                    }
-                    segment_options.push(segs);
-                }
-                if !segment_options.is_empty() {
-                    let mut combos = vec![(Vec::new(), 0)];
-                    for opts in segment_options {
-                        let mut next = Vec::new();
-                        for (prev_v, prev_c) in combos {
-                            for (cur_v, cur_c) in &opts {
-                                let mut v = prev_v.clone();
-                                v.push(cur_v.clone());
-                                next.push((v, prev_c + *cur_c));
-                            }
-                        }
-                        combos = next;
-                    }
-                    for (combo, c) in combos {
-                        let joiner = match delim {
-                            '-' => "-",
-                            '/' => "/",
-                            _ => " ",
-                        };
-                        emit(out, end, combo.join(joiner), c);
-                    }
-                }
+            if let Some((value, w)) = joined(s.split(delim), delim) {
+                emit(out, end, value, w);
             }
         }
     }
@@ -302,9 +289,9 @@ pub fn classify(s: &str, end: usize, out: &mut Vec<Candidate>) {
     if !has_delim {
         // Insert space between transition of alpha and digit
         let mut chunks = Vec::new();
-        let mut cur = String::new();
+        let mut start = 0;
         let mut last_type = None; // 0 for alpha, 1 for digit
-        for c in s.chars() {
+        for (i, c) in s.char_indices() {
             let t = if alpha(c) {
                 Some(0)
             } else if numbers::digit(c).is_some() {
@@ -315,42 +302,19 @@ pub fn classify(s: &str, end: usize, out: &mut Vec<Candidate>) {
             if let Some(t_val) = t {
                 if let Some(last_val) = last_type {
                     if last_val != t_val {
-                        chunks.push(cur);
-                        cur = String::new();
+                        chunks.push(&s[start..i]);
+                        start = i;
                     }
                 }
-                cur.push(c);
                 last_type = Some(t_val);
             } else {
                 return;
             }
         }
-        if !cur.is_empty() {
-            chunks.push(cur);
-        }
+        chunks.push(&s[start..]);
         if chunks.len() >= 2 {
-            let mut segment_options = Vec::new();
-            for chunk in chunks {
-                let segs = segment(&chunk);
-                if segs.is_empty() {
-                    return;
-                }
-                segment_options.push(segs);
-            }
-            let mut combos = vec![(Vec::new(), 0)];
-            for opts in segment_options {
-                let mut next = Vec::new();
-                for (prev_v, prev_c) in combos {
-                    for (cur_v, cur_c) in &opts {
-                        let mut v = prev_v.clone();
-                        v.push(cur_v.clone());
-                        next.push((v, prev_c + *cur_c));
-                    }
-                }
-                combos = next;
-            }
-            for (combo, c) in combos {
-                emit(out, end, combo.join(" "), c);
+            if let Some((value, w)) = joined(chunks.into_iter(), ' ') {
+                emit(out, end, value, w);
             }
         }
     }

@@ -445,7 +445,10 @@ struct UrduPunctuation(Punctuation);
 
 impl Classifier for UrduPunctuation {
     fn candidates(&self, text: &[char], start: usize, out: &mut Vec<Candidate>) {
-        self.0.spans_with_singletons(text, start, &['%', '٪', '‰', '~', '&', '§'], out);
+        self.0.recognize(text, start, &['%', '٪', '‰', '~', '&', '§'], out);
+    }
+    fn materialize(&self, text: &[char], start: usize, c: &mut Candidate) {
+        self.0.materialize(text, start, c);
     }
 }
 

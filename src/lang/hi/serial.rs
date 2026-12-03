@@ -244,16 +244,15 @@ fn core(s: &str) -> Vec<(String, Cost)> {
     if pieces.len() < 2 {
         return Vec::new();
     }
-    let mut paths = vec![(String::new(), 0)];
+    let mut spoken = String::new();
+    let mut weight = 0;
     for (separator, piece) in pieces {
-        let values = segment(piece);
-        let mut next = Vec::new();
-        for (prefix, old_weight) in &paths {
-            for (value, weight) in &values {
-                next.push((super::lazy::tag(|| format!("{prefix}{separator}{value}")), old_weight + weight));
-            }
+        let Some((value, w)) = segment(piece).into_iter().min_by_key(|(_, w)| *w) else { return Vec::new() };
+        if super::lazy::building() {
+            spoken.push_str(separator);
+            spoken.push_str(&value);
         }
-        paths = next;
+        weight += w;
     }
-    paths
+    vec![(spoken, weight)]
 }

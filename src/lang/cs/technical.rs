@@ -34,22 +34,15 @@ pub fn telephone(s: &str) -> Option<String> {
         None
     }
 }
-fn spell_chars(s: &str, email: bool) -> Option<String> {
+fn spell_chars(s: &str) -> Option<String> {
     let mut out = String::new();
-    let mut iter = s.chars().peekable();
-    while let Some(c) = iter.next() {
+    for c in s.chars() {
         if c.is_ascii_alphabetic() {
             out.push(c)
         } else if c.is_ascii_digit() {
-            let mut digits = c.to_string();
-            if email && c != '0' {
-                while digits.len() < 3 && iter.peek().is_some_and(|x| x.is_ascii_digit()) {
-                    digits.push(iter.next()?)
-                }
-            }
-            let word = num(&digits)?;
+            let word = digit((c as u8 - b'0') as usize, Gender::Default);
             out.push(' ');
-            out.push_str(&word);
+            out.push_str(word);
             out.push(' ')
         } else {
             out.push_str(match c {
@@ -89,7 +82,7 @@ fn domain(s: &str) -> Option<String> {
     {
         return None;
     }
-    let mut out = spell_chars(host, false)?;
+    let mut out = spell_chars(host)?;
     out.push_str(" tečka ");
     out.push_str(if tld == "edu" { "e d u" } else { tld });
     Some(out)
@@ -118,56 +111,19 @@ fn url_tail(s: &str) -> Option<String> {
                 return None;
             }
             out.push_str(" lomítko ");
-            out.push_str(&spell_chars(segment, false)?);
+            out.push_str(&spell_chars(segment)?);
         }
     }
     Some(out)
 }
-fn email_users(s: &str) -> Vec<String> {
-    fn visit(s: &str, buf: &mut String, out: &mut Vec<String>) {
-        if s.is_empty() {
-            out.push(clean(buf));
-            return;
-        }
-        let c = s.as_bytes()[0];
-        if c.is_ascii_digit() {
-            for n in 1..=3.min(s.len()) {
-                let part = &s[..n];
-                if !part.bytes().all(|x| x.is_ascii_digit()) {
-                    break;
-                }
-                if let Some(word) = num(part) {
-                    let old = buf.len();
-                    buf.push(' ');
-                    buf.push_str(&word);
-                    buf.push(' ');
-                    visit(&s[n..], buf, out);
-                    buf.truncate(old)
-                }
-            }
-        } else {
-            let piece = match c {
-                b'a'..=b'z' | b'A'..=b'Z' => None,
-                b'.' => Some(" tečka "),
-                b'-' => Some(" pomlčka "),
-                b'_' => Some(" podtržítko "),
-                _ => return,
-            };
-            let old = buf.len();
-            if let Some(piece) = piece {
-                buf.push_str(piece)
-            } else {
-                buf.push(c as char)
-            }
-            visit(&s[1..], buf, out);
-            buf.truncate(old)
-        }
+fn email_user(s: &str) -> Option<String> {
+    // The source offers 1–3 digit groups in shortest-first order, all at
+    // the same cost and rank. Every digit has a reading, so the first complete
+    // path always spells them singly; no backtracking can improve it.
+    if s.is_empty() || !s.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
+        return None;
     }
-    let mut out = Vec::new();
-    if s.is_ascii() && !s.is_empty() {
-        visit(s, &mut String::new(), &mut out)
-    }
-    out
+    spell_chars(s)
 }
 pub fn electronic(s: &str) -> Vec<(String, f64)> {
     let mut out = Vec::new();
@@ -179,7 +135,7 @@ pub fn electronic(s: &str) -> Vec<(String, f64)> {
     }
     if let Some((user, dom)) = s.split_once('@') {
         if let Some(dom) = domain(dom) {
-            for user in email_users(user) {
+            if let Some(user) = email_user(user) {
                 out.push((clean(&format!("{user} zavináč {dom}")), 0.0))
             }
         }
@@ -208,7 +164,7 @@ pub fn electronic(s: &str) -> Vec<(String, f64)> {
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '=' | '&' | '?' | '~' | '.' | '/' | ':'))
         {
-            if let Some(rest) = spell_chars(rest, false) {
+            if let Some(rest) = spell_chars(rest) {
                 out.push((clean(&format!("{prefix}{rest}")), 0.5))
             }
         }
@@ -293,4 +249,17 @@ pub fn serial(s: &str) -> Option<String> {
         return Some(format!("{} {} {}", p[0], num(p[1])?, p[2]));
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn email_reads_digits_singly_and_keeps_user_punctuation() {
+        assert_eq!(
+            electronic("ab-1234_cd@x.cz"),
+            [("ab pomlčka jedna dva tři čtyři podtržítko cd zavináč x tečka cz".into(), 0.0)]
+        );
+    }
 }

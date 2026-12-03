@@ -85,11 +85,10 @@ impl Punctuation {
     }
 
     /// `emphasis` accepted exactly on `text[start..end]`.
-    fn emphasis_end(text: &[char], start: usize) -> Vec<usize> {
+    fn emphasis_end(text: &[char], start: usize) -> Option<usize> {
         // "<" + ((X+ "/"?) | ("/" X+)) + ">" with X = NOT_SPACE - {<, >}
-        let mut ends = Vec::new();
         if text.get(start) != Some(&'<') {
-            return ends;
+            return None;
         }
         let x = |c: char| !is_nemo_space(c) && c != '<' && c != '>';
         let mut j = start + 1;
@@ -97,10 +96,7 @@ impl Punctuation {
             j += 1;
         }
         // X+ "/"? ">" : the X run may itself end in "/" (X includes "/"), so any ">" after a non-empty run works
-        if j < text.len() && text[j] == '>' && j > start + 1 {
-            ends.push(j + 1);
-        }
-        ends
+        (j < text.len() && text[j] == '>' && j > start + 1).then_some(j + 1)
     }
 
     /// Every span this classifier accepts at `start`, with its tag.
@@ -110,38 +106,48 @@ impl Punctuation {
 
     /// Restrict the supplied marks to one-character spans, independently of the emphasis alternative.
     pub fn spans_with_singletons(&self, text: &[char], start: usize, singletons: &[char], out: &mut Vec<Candidate>) {
+        let from = out.len();
+        self.recognize(text, start, singletons, out);
+        for c in &mut out[from..] {
+            self.materialize(text, start, c);
+        }
+    }
+
+    pub(crate) fn recognize(&self, text: &[char], start: usize, singletons: &[char], out: &mut Vec<Candidate>) {
+        let candidate = |end| Candidate { end, cost: self.cost, rank: 0, tag: String::new() };
         let emph = Self::emphasis_end(text, start);
         let mut end = start;
         while end < text.len() && self.is_mark(text[end]) {
             if singletons.contains(&text[end]) {
                 if end == start {
-                    out.push(self.candidate(text, start, end + 1));
+                    out.push(candidate(end + 1));
                 }
                 break;
             }
             end += 1;
             // priority union: where emphasis accepts the span, its (identical) output replaces punct's
-            out.push(self.candidate(text, start, end));
+            out.push(candidate(end));
         }
-        for e in emph {
+        if let Some(e) = emph {
             if !out.iter().any(|c| c.end == e) {
-                out.push(self.candidate(text, start, e));
+                out.push(candidate(e));
             }
         }
-    }
-
-    fn candidate(&self, text: &[char], start: usize, end: usize) -> Candidate {
-        let mut tag = String::with_capacity(10 + end - start);
-        tag.push_str("name: \"");
-        tag.extend(&text[start..end]);
-        tag.push('"');
-        Candidate { end, cost: self.cost, rank: 0, tag }
     }
 }
 
 impl Classifier for Punctuation {
     fn candidates(&self, text: &[char], start: usize, out: &mut Vec<Candidate>) {
-        self.spans(text, start, out);
+        self.recognize(text, start, &[], out);
+    }
+
+    fn materialize(&self, text: &[char], start: usize, candidate: &mut Candidate) {
+        if candidate.tag.is_empty() {
+            candidate.tag.reserve(8 + candidate.end - start);
+            candidate.tag.push_str("name: \"");
+            candidate.tag.extend(&text[start..candidate.end]);
+            candidate.tag.push('"');
+        }
     }
 }
 
@@ -278,6 +284,7 @@ mod tests {
         assert_eq!(out.iter().map(|c| c.end).collect::<Vec<_>>(), [1, 2]);
         out.clear();
         p.candidates(&text, 3, &mut out);
+        p.materialize(&text, 3, &mut out[1]);
         assert_eq!(out.iter().map(|c| c.end).collect::<Vec<_>>(), [4, 7]);
         assert_eq!(out[1].tag, "name: \"<b/>\"");
     }
