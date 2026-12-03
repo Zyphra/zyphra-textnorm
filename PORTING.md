@@ -67,6 +67,10 @@ outputs of one span with different costs and identical tags: keep the cheaper).
 Different tags can also be dominated when their candidates have the same start, end, and lattice transition kind
 but strictly higher cost. To skip a recognizer, prove its complete minimum cost, including every internal negative
 weight and range composition; preserve equal-cost paths and never compare token and punctuation transitions.
+The Gujarati address graph keeps one cheapest suffix per input position, not every segmentation of the words
+around an address keyword. All its readings of a span have the same lattice transition and rank. On equal cost,
+materialization chooses the lexically first complete raw output; comparing suffixes preserves that choice under
+a common prefix.
 
 The top-level `shape` enforces how tokens, punct items and whitespace runs may follow each other.
 The lattice skips recognition for an item kind only when no reachable automaton state can consume it.

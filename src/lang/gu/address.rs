@@ -2,7 +2,7 @@
 use super::{numeric, serial};
 use crate::lattice::Candidate;
 use crate::text::{Cost, cost, is_nemo_space};
-use std::collections::BTreeMap;
+use std::borrow::Cow;
 const CONTEXT: &str = include_str!("../../../data/gu/address/context.tsv");
 const LETTERS: &str = include_str!("../../../data/gu/address/letters.tsv");
 const SYMBOLS: &str = include_str!("../../../data/gu/address/special_characters.tsv");
@@ -171,113 +171,161 @@ fn allowed(s: &str) -> bool {
     }
     false
 }
-fn add(states: &mut [BTreeMap<String, Cost>], end: usize, prefix: &str, fragment: &str, weight: Cost, space: bool) {
-    let mut output = String::with_capacity(prefix.len() + fragment.len() + 1);
-    output.push_str(prefix);
-    if space {
-        output.push(' ');
-    }
-    output.push_str(fragment);
-    let entry = states[end].entry(output).or_insert(weight);
-    if weight < *entry {
-        *entry = weight;
-    }
+// For a given span every address reading has the same lattice transition and
+// rank. Keep the cheapest, breaking ties by the raw output's lexical order
+// (the old BTreeMap order). Work backwards: prepending a fixed fragment to
+// competing suffixes preserves their order, even when one is a prefix.
+struct Step<'a> {
+    next: usize,
+    cost: Cost,
+    space: bool,
+    fragment: Cow<'a, str>,
 }
-pub fn classify(s: &str, end: usize, out: &mut Vec<Candidate>) {
+
+fn fragments<'a>(step: &'a Step<'a>, suffixes: &'a [Option<Step<'a>>]) -> impl Iterator<Item = &'a str> {
+    std::iter::successors(Some(step), |s| suffixes[s.next].as_ref())
+        .flat_map(|s| [if s.space { " " } else { "" }, s.fragment.as_ref()])
+}
+
+pub fn classify<'s>(s: &'s str, end: usize, out: &mut Vec<Candidate>) {
     if !allowed(s) {
         return;
     }
-    let chars: Vec<char> = s.chars().collect();
-    let mut states: Vec<BTreeMap<String, Cost>> = (0..=chars.len()).map(|_| BTreeMap::new()).collect();
-    states[0].insert(String::new(), 0);
-    for i in 0..chars.len() {
-        if states[i].is_empty() {
-            continue;
+    let build = super::lazy::building();
+    let mut suffixes: Vec<Option<Step<'_>>> = (0..=s.len()).map(|_| None).collect();
+    let last_digit = s.rfind(|c| super::numbers::digit(c).is_some());
+    let mut other_end = None;
+    for (i, c) in s.char_indices().rev() {
+        let next = i + c.len_utf8();
+        let mut best = None;
+        let add = |best: &mut Option<Step<'s>>, j: usize, fragment, weight: Cost, space| {
+            let cost = if j == s.len() {
+                weight
+            } else if let Some(tail) = &suffixes[j] {
+                weight + tail.cost
+            } else {
+                return;
+            };
+            let step = Step { next: j, cost, space, fragment };
+            if best.as_ref().is_none_or(|old| {
+                cost < old.cost
+                    || (build
+                        && cost == old.cost
+                        && fragments(&step, &suffixes)
+                            .flat_map(str::bytes)
+                            .cmp(fragments(old, &suffixes).flat_map(str::bytes))
+                            .is_lt())
+            }) {
+                *best = Some(step);
+            }
+        };
+        // An other-word run either stops after c or extends the best such run
+        // starting at next. Extending any run prepends the same c for no extra cost.
+        let digit_start = super::numbers::digit(c).is_some();
+        let letter = map_char(LETTERS, c);
+        if !is_nemo_space(c) && !digit_start && !matches!(c, '-' | '/' | ',') && letter.is_none() {
+            add(&mut best, next, s[i..next].into(), cost(0.1), true);
+            if let Some(j) = other_end {
+                add(&mut best, j, s[i..j].into(), cost(0.1), true);
+            }
+            other_end = best.as_ref().map(|step| step.next);
+        } else {
+            other_end = None;
         }
-        // A transition depends only on the input position, not on the output
-        // path that reached it. Parse it once rather than rerunning the serial,
-        // ordinal and number graphs for every accumulated address reading.
-        let mut transitions: Vec<(usize, String, Cost, bool)> = Vec::new();
-        let c = chars[i];
         if c == ' ' {
-            transitions.push((i + 1, " ".to_owned(), 0, false));
+            add(&mut best, next, " ".into(), 0, false);
         }
-        let mut j = i;
-        while j < chars.len() && is_nemo_space(chars[j]) {
-            j += 1;
-        }
-        if j < chars.len() && chars[j] == ',' {
-            transitions.push((j + 1, ",".to_owned(), 0, false));
+        if let Some(rest) = s[i..].trim_start_matches(is_nemo_space).strip_prefix(',') {
+            add(&mut best, s.len() - rest.len(), ",".into(), 0, false);
         }
         if matches!(c, '-' | '/') {
             if let Some(v) = map_char(SYMBOLS, c) {
-                transitions.push((i + 1, v.to_owned(), 0, true));
+                add(&mut best, next, v.into(), 0, true);
             }
         }
-        if let Some(v) = map_char(LETTERS, c) {
-            transitions.push((i + 1, v.to_owned(), 0, true));
+        if let Some(v) = letter {
+            add(&mut best, next, v.into(), 0, true);
         }
-        let mut part = String::new();
-        let mut all_upper = true;
-        let mut all_digits = true;
+        let mut all_upper = c.is_ascii_uppercase();
+        let mut all_digits = digit_start;
+        let mut mixed = last_digit.is_some_and(|last| last >= i);
         let mut has_digit = false;
-        let mut all_other = true;
-        for j in i + 1..=chars.len() {
-            let ch = chars[j - 1];
-            part.push(ch);
+        for (offset, ch) in s[i..].char_indices() {
             let is_digit = super::numbers::digit(ch).is_some();
             all_upper &= ch.is_ascii_uppercase();
             all_digits &= is_digit;
-            has_digit |= is_digit;
-            all_other &=
-                !is_nemo_space(ch) && !is_digit && !matches!(ch, '-' | '/' | ',') && map_char(LETTERS, ch).is_none();
-            if all_upper && j - i >= 2 {
-                transitions.push((j, part.clone(), 0, true));
+            mixed &= is_digit || serial::alpha(ch) || matches!(ch, '-' | '/');
+            if !all_upper && !mixed && !digit_start {
+                break;
+            }
+            let j = i + offset + ch.len_utf8();
+            let part = &s[i..j];
+            if all_upper && offset > 0 {
+                add(&mut best, j, part.into(), 0, true);
             }
             if all_digits {
-                for (v, w) in super::lazy::with_build(true, || serial::code_number(&part)) {
-                    transitions.push((j, v, w + cost(0.5), true));
+                for (v, w) in serial::code_number(part) {
+                    add(&mut best, j, v.into(), w + cost(0.5), true);
                 }
             }
-            if has_digit {
-                for (v, w) in super::lazy::with_build(true, || serial::mixed_readings(&part)) {
-                    transitions.push((j, v, w, true));
+            has_digit |= is_digit;
+            if mixed && has_digit {
+                for (v, w) in serial::mixed_readings(part) {
+                    add(&mut best, j, v.into(), w, true);
                 }
-                if super::numbers::digit(chars[i]).is_some() {
-                    let mut ordinals = Vec::new();
-                    super::lazy::with_build(true, || numeric::classify(&part, end, &mut ordinals));
-                    for ordinal in ordinals {
-                        if let Some(v) =
-                            ordinal.tag.strip_prefix("ordinal { integer: \"").and_then(|x| x.strip_suffix("\" }"))
-                        {
-                            transitions.push((j, v.to_owned(), ordinal.cost - cost(1.1) + cost(-0.0001), true));
-                        }
+            }
+            if digit_start && !all_digits && numeric::lexical_ending(part) {
+                let mut ordinals = Vec::new();
+                super::lazy::with_build(true, || numeric::classify(part, end, &mut ordinals));
+                for ordinal in ordinals {
+                    if let Some(v) =
+                        ordinal.tag.strip_prefix("ordinal { integer: \"").and_then(|v| v.strip_suffix("\" }"))
+                    {
+                        let spoken = if build { Cow::Owned(v.to_owned()) } else { Cow::Borrowed("") };
+                        add(&mut best, j, spoken, ordinal.cost - cost(1.1) + cost(-0.0001), true);
                     }
                 }
             }
-            if all_other {
-                transitions.push((j, part.clone(), cost(0.1), true));
-            }
         }
-        let current = std::mem::take(&mut states[i]);
-        for (output, weight) in current {
-            for (end, fragment, extra, space) in &transitions {
-                add(&mut states, *end, &output, fragment, weight + *extra, *space);
-            }
-        }
+        suffixes[i] = best;
     }
-    for (spoken, weight) in std::mem::take(&mut states[chars.len()]) {
-        let spoken = spoken.trim_start_matches(' ');
-        if spoken.is_empty() {
-            continue;
-        }
+    if let Some(first) = &suffixes[0] {
         out.push(Candidate {
             end,
-            cost: cost(1.1) + weight,
+            cost: cost(1.1) + first.cost,
             rank: 6,
             tag: super::lazy::tag(|| {
-                format!("measure {{ units: \"address\" cardinal {{ integer: \"{spoken}\" }} preserve_order: true }}")
+                let mut tag = String::from("measure { units: \"address\" cardinal { integer: \"");
+                let mut leading = true;
+                for part in fragments(first, &suffixes) {
+                    let part = if leading { part.trim_start_matches(' ') } else { part };
+                    leading &= part.is_empty();
+                    tag.push_str(part);
+                }
+                tag.push_str("\" } preserve_order: true }");
+                tag
             }),
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn address_keywords_in_prose() {
+        // Check the bound on a small span first: a regression should fail
+        // here rather than exhaust memory on the full sentence.
+        let short = "અમારું ગામ";
+        let mut readings = Vec::new();
+        classify(short, short.chars().count(), &mut readings);
+        assert_eq!(readings.len(), 1, "only the winning address reading belongs in the lattice");
+
+        let prose = "અમારા ગામ નજીક આવેલા સુંદર સરોવરમાં કમળ ખીલે છે";
+        assert_eq!(crate::normalize(prose, "gu"), prose);
+        // Copied uppercase groups and spelled letters tie; the lexically
+        // first reading splits ABCD, and the number must still be spoken.
+        assert_eq!(crate::normalize("ઘર ABCD ૭", "gu"), "ઘર AB CD સાત");
     }
 }
