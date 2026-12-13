@@ -572,23 +572,86 @@ const UNITS: &[(&str, &str, &str)] = &[
     ("ºF", "grado Fahrenheit", "grados Fahrenheit"),
     ("℉", "grado Fahrenheit", "grados Fahrenheit"),
     ("kcal", "kilocaloría", "kilocalorías"),
+    ("cal", "caloría", "calorías"),
     ("t", "tonelada", "toneladas"),
     ("lb", "libra", "libras"),
     ("lbs", "libra", "libras"),
     ("oz", "onza", "onzas"),
     ("ha", "hectárea", "hectáreas"),
+    ("mi", "milla", "millas"),
+    ("yd", "yarda", "yardas"),
+    ("ft", "pie", "pies"),
+    ("gal", "galón", "galones"),
+    ("nmi", "milla náutica", "millas náuticas"),
+    ("kt", "nudo", "nudos"),
+    ("kts", "nudo", "nudos"),
+    ("GHz", "gigahercio", "gigahercios"),
+    ("MHz", "megahercio", "megahercios"),
+    ("kHz", "kilohercio", "kilohercios"),
+    ("Hz", "hercio", "hercios"),
+    ("GB", "gigabyte", "gigabytes"),
+    ("MB", "megabyte", "megabytes"),
+    ("KB", "kilobyte", "kilobytes"),
+    ("kB", "kilobyte", "kilobytes"),
+    ("TB", "terabyte", "terabytes"),
+    ("kW", "kilovatio", "kilovatios"),
+    ("MW", "megavatio", "megavatios"),
+    ("GW", "gigavatio", "gigavatios"),
 ];
 
 fn es_units(t: String, c: &mut Ctx) -> String {
     let mut units: Vec<&(&str, &str, &str)> = UNITS.iter().collect();
     units.sort_by_key(|u| std::cmp::Reverse(u.0.chars().count()));
     let alt = units.iter().map(|u| re_escape(u.0)).collect::<Vec<_>>().join("|");
-    let re = rx(&format!(r"(?<![\w.,])([-−]?\d+(?:[.,]\d+)*){SP}?({alt})(?![\w°º/])"));
+    let re = rx(&format!(r"(?<![\w.,])([-−]?\d+(?:[.,]\d+)*)({SP}?)({alt})(?![\w°º/]|\.\w)"));
     c.sub(&re, &t, |m| {
-        let (num, unit) = (g(m, 1), g(m, 2));
+        let (num, sp, unit) = (g(m, 1), g(m, 2), g(m, 3));
         let end = m.get(0).expect("group 0").end();
         if unit == "ha" && matches_at_start(&format!(r"{SP}+\w+(?:ado|ido|to|cho|so)\b"), &t[end..]) {
             return None;
+        }
+        if unit == "mi" {
+            // `12 mi. 1937` (mi. = miércoles before a year)
+            if matches_at_start(r"\.\s+\d", &t[end..]) {
+                return None;
+            }
+            let ok = sp.is_empty()
+                || matches_at_start(r#"[ \t\x{A0}]*(?:$|\n|[.,;:!?)\]"»”'—–-])"#, &t[end..])
+                || rx(r"^[ \t\x{A0}]+([^\W\d_]+)").captures(&t[end..]).ok().flatten().is_some_and(|wm| {
+                    let lw = lower(g(&wm, 1));
+                    NOUNLESS_SET.contains(lw.as_str())
+                        || matches!(
+                            lw.as_str(),
+                            "cuadrada"
+                                | "cuadradas"
+                                | "náutica"
+                                | "náuticas"
+                                | "por"
+                                | "al"
+                                | "del"
+                                | "de"
+                                | "a"
+                                | "en"
+                                | "con"
+                                | "sin"
+                                | "desde"
+                                | "hasta"
+                                | "hacia"
+                                | "entre"
+                                | "sobre"
+                                | "y"
+                                | "o"
+                                | "e"
+                                | "u"
+                                | "ni"
+                                | "que"
+                                | "más"
+                                | "menos"
+                        )
+                });
+            if !ok {
+                return None;
+            }
         }
         let (_, one, many) = UNITS.iter().find(|u| u.0 == unit)?;
         Some(format!("{num} {}", if ["1", "-1", "−1"].contains(&num) { one } else { many }))

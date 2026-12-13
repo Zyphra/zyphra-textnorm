@@ -12,9 +12,10 @@ use super::super::{Ctx, g, py_int, re_escape, rx, search};
 use super::da::pad_cents;
 #[allow(unused_imports)]
 use super::{LangRule, digit_words, words};
-use crate::text::py_strip;
+use crate::text::{py_capitalize, py_strip};
 
 pub(super) const RULES: &[LangRule] = &[
+    ("bg.abbrev", bg_abbrev),
     ("bg.decade", bg_decade),
     ("bg.date-range", bg_date_range),
     ("bg.ordinal-def", bg_ordinal_def),
@@ -508,11 +509,74 @@ fn unit(tok: &str) -> Option<(&'static str, &'static str, &'static str)> {
         "т" => Some(("m", "тон", "тона")),
         "ха" => Some(("m", "хектар", "хектара")),
         "дка" => Some(("m", "декар", "декара")),
+        "mi" => Some(("f", "миля", "мили")),
+        "yd" => Some(("m", "ярд", "ярда")),
+        "ft" => Some(("m", "фут", "фута")),
+        "lb" | "lbs" => Some(("m", "фунт", "фунта")),
+        "oz" => Some(("f", "унция", "унции")),
+        "gal" => Some(("m", "галон", "галона")),
+        "mph" => Some(("f", "миля в час", "мили в час")),
+        "nmi" => Some(("f", "морска миля", "морски мили")),
         _ => None,
     }
 }
 
-const UNIT_RX: &str = r"(кв\.[ \x{A0}]?км|кв\.[ \x{A0}]?м|куб\.[ \x{A0}]?м|мин\.?|сек\.?|ч\.?|г|дка|ха(?!-)|т(?!\.[^\W\d_]))(?![\w])(\.?)";
+const UNIT_RX: &str = r"(кв\.[ \x{A0}]?км|кв\.[ \x{A0}]?м|куб\.[ \x{A0}]?м|мин\.?|сек\.?|ч\.?|г|дка|ха(?!-)|т(?!\.[^\W\d_])|nmi|mph|lbs|lb|mi|yd|ft|oz|gal)(?![\w])(\.?)";
+
+fn abbrev_dot(tok: &str, rest: &str) -> &'static str {
+    if tok.ends_with('.') && (py_strip(rest).is_empty() || search(r"^[ \t]*\n", rest)) { "." } else { "" }
+}
+
+fn bg_abbrev(t: String, c: &mut Ctx) -> String {
+    const TABLE: &[(&str, &str)] = &[
+        ("Д-р.", "Доктор"),
+        ("Д-р", "Доктор"),
+        ("Г-н.", "Господин"),
+        ("Г-н", "Господин"),
+        ("Г-жа.", "Госпожа"),
+        ("Г-жа", "Госпожа"),
+        ("Г-ца.", "Госпожица"),
+        ("Г-ца", "Госпожица"),
+        ("Проф.", "Професор"),
+        ("Доц.", "Доцент"),
+        ("Инж.", "Инженер"),
+        ("Арх.", "Архитект"),
+        ("Адв.", "Адвокат"),
+        ("Ул.", "Улица"),
+        ("Бул.", "Булевард"),
+        ("Ет.", "Етаж"),
+        ("Ап.", "Апартамент"),
+        ("Тел.", "Телефон"),
+        ("акад.", "академик"),
+        ("м-р", "магистър"),
+        ("пл.", "площад"),
+        ("обл.", "област"),
+        ("кв.", "квартал"),
+        ("чл.-кор.", "член-кореспондент"),
+    ];
+    let pat = format!(
+        r"{SKIP}(?<![\w\-.])(Чл\.-кор\.|чл\.-кор\.|Д-р\.?|Г-н\.?|Г-жа\.?|Г-ца\.?|Проф\.|Доц\.|Инж\.|Арх\.|Адв\.|Ул\.|Бул\.|Ет\.|Ап\.|Тел\.|[Аа]кад\.|[Мм]-р(?={SP}+[А-Я][а-я])|[Пп]л\.|[Оо]бл\.|[Кк]в\.(?!{SP}*(?:к?м|см|мм)(?![\w])))(?![\w])"
+    );
+    let s: &str = &t;
+    c.sub(&rx(&pat), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        let tok = g(m, 1);
+        let exp = if let Some(&(_, v)) = TABLE.iter().find(|&&(k, _)| k == tok) {
+            v.to_string()
+        } else {
+            let low = tok.to_lowercase();
+            let &(_, base) = TABLE.iter().find(|&&(k, _)| k == low)?;
+            if tok.chars().next().is_some_and(char::is_uppercase) {
+                py_capitalize(base)
+            } else {
+                base.to_string()
+            }
+        };
+        Some(format!("{exp}{}", abbrev_dot(tok, &s[end(m)..])))
+    })
+}
 
 fn bg_units(t: String, c: &mut Ctx) -> String {
     let pat = format!(r"{SKIP}{LB}({NUM}){RB}{SP}?{UNIT_RX}");

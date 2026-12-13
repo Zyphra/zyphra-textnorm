@@ -253,6 +253,8 @@ const DE_ABBREV: &[(&str, &str, bool)] = &[
     ("Jhd.", "Jahrhundert", true),
     ("Jhdt.", "Jahrhundert", true),
     ("Str.", "Straße", true),
+    ("Prof.", "Professor", false),
+    ("Dipl.-Ing.", "Diplom-Ingenieur", false),
 ];
 
 /// 'z. B.' -> '[zZ]\.\s?B\.': the parts with or without the space, the first letter in either case.
@@ -754,7 +756,7 @@ fn de_units(t: String, c: &mut Ctx) -> String {
         let word = DE_UNITS.iter().find(|u| u.0 == g(m, 3)).map_or("", |u| u.1);
         Some(format!("{} {word}", de_num(&py_int(&de_int(g(m, 1))).to_string())))
     });
-    c.sub(&rx(r"(?<![\w.,/=+*^×-])(\d+)(?:,(\d+))?( ?)t(?![\w/'’-]|\.\w)"), &t, |m| {
+    let t = c.sub(&rx(r"(?<![\w.,/=+*^×-])(\d+)(?:,(\d+))?( ?)t(?![\w/'’-]|\.\w)"), &t, |m| {
         let (n, dec) = (g(m, 1), g(m, 2));
         let head = &t[..start(m)];
         let line = format!(
@@ -772,6 +774,31 @@ fn de_units(t: String, c: &mut Ctx) -> String {
             return Some(format!("{} Tonne", de_one_word("f", de_case(head))));
         }
         Some(format!("{} Tonnen", de_num(&py_int(n).to_string())))
+    });
+    const IMPERIAL: &[(&str, &str, &str, &str)] = &[
+        ("nmi", "Seemeile", "Seemeilen", "f"),
+        ("mph", "Meile pro Stunde", "Meilen pro Stunde", "f"),
+        ("lbs", "Pfund", "Pfund", "n"),
+        ("kts", "Knoten", "Knoten", "m"),
+        ("gal", "Gallone", "Gallonen", "f"),
+        ("yd", "Yard", "Yards", "n"),
+        ("kt", "Knoten", "Knoten", "m"),
+    ];
+    let p_imp = r"(?<![\w.,/=+*^×-])([1-9]\d{0,2}(?:\.\d{3})+|[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:,(\d+))?( ?)(nmi|mph|lbs|kts|gal|yd|kt)(?![\w/'’²³-]|\.\w)";
+    c.sub(&rx(p_imp), &t, |m| {
+        let (n, dec, unit) = (g(m, 1), g(m, 2), g(m, 4));
+        if unit == "kt" && t[end(m)..].starts_with('.') {
+            return None;
+        }
+        let &(_, sg, pl, gender) = IMPERIAL.iter().find(|u| u.0 == unit)?;
+        let plain = de_int(n);
+        if !dec.is_empty() {
+            return Some(format!("{} {pl}", words(&format!("{plain},{dec}"), "de")));
+        }
+        if plain == "1" {
+            return Some(format!("{} {sg}", de_one_word(gender, de_case(&t[..start(m)]))));
+        }
+        Some(format!("{} {pl}", de_num(&py_int(&plain).to_string())))
     })
 }
 
@@ -955,7 +982,7 @@ fn de_date(t: String, c: &mut Ctx) -> String {
         r"(?:(?<![\w.]){}\s+)?(?<![\w.,/])(?:(\d{{1,2}})\.( ?bis ?| ?[–-] ?))?(\d{{1,2}})\.(?: ?({})(?: ?(\d{{4}}))?|(\d{{1,2}})\.(?: ?(\d{{4}})|(\d{{2}}))?)(?![\w]|[.,]?\d)",
         &*DATE_ART_RX, &*MONTH_ALT
     );
-    c.sub(&rx(&p), &t, |m| {
+    let t = c.sub(&rx(&p), &t, |m| {
         let (art, d1, d, mname, mnum) = (g(m, 1), g(m, 2), g(m, 4), g(m, 5), g(m, 7));
         let year = [g(m, 6), g(m, 8), g(m, 9)].into_iter().find(|y| !y.is_empty()).unwrap_or("");
         let day = py_int(d);
@@ -972,7 +999,7 @@ fn de_date(t: String, c: &mut Ctx) -> String {
             return None;
         }
         let e = ending(art, &t[..start(m)]);
-        if e == "er" && !(len(year) == 4 && (1100..=1999).contains(&py_int(year))) {
+        if e == "er" && !(len(year) == 4 && (1000..=1999).contains(&py_int(year))) {
             return None;
         }
         let mut out = if art.is_empty() { String::new() } else { format!("{art} ") };
@@ -984,6 +1011,19 @@ fn de_date(t: String, c: &mut Ctx) -> String {
             let y = if len(year) == 4 { year_words(py_int(year)) } else { de_num(&py_int_str(year)) };
             out.push_str(&format!(" {y}"));
         }
+        Some(out)
+    });
+    let p_iso =
+        format!(r"(?:(?<![\w.]){}\s+)?(?<![\w.,/-])(10\d\d)-(\d{{1,2}})-(\d{{1,2}})(?![\w-]|[.,]\d)", &*DATE_ART_RX);
+    c.sub(&rx(&p_iso), &t, |m| {
+        let (art, year, mnum, d) = (g(m, 1), g(m, 2), g(m, 3), g(m, 4));
+        let (day, month) = (py_int(d), py_int(mnum));
+        if !((1..=31).contains(&day) && (1..=12).contains(&month)) {
+            return None;
+        }
+        let e = ending(art, &t[..start(m)]);
+        let mut out = if art.is_empty() { String::new() } else { format!("{art} ") };
+        out.push_str(&format!("{}{e} {} {}", de_ord(day), MONTHS[(month - 1) as usize], year_words(py_int(year))));
         Some(out)
     })
 }

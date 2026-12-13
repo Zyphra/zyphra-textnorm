@@ -168,6 +168,12 @@ pub(super) fn nordic_year(t: String, c: &mut Ctx, k: &YearCues) -> String {
         if matches_at_start(r"\s?[%€$£°/‰]", rest) {
             return None;
         }
+        if matches_at_start(
+            r"(?:\s+(?:(?i:f\.?\s*kr\.?|e\.?\s*kr\.?|f\.v\.t\.?|e\.v\.t\.?|v\.t\.?)|B\.?C\.?E?\.?|A\.?D\.?|C\.?E\.?|b\.c\.e?\.?|a\.d\.?|c\.e\.?))(?![\w])",
+            rest,
+        ) {
+            return None;
+        }
         let nxt = group_at_start(r"\s+([a-zæøåäöé]+)(?![\w/²³])", rest, 1).unwrap_or_default();
         if k.not_after.contains(nxt.as_str()) {
             return None;

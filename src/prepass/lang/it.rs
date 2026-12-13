@@ -665,6 +665,14 @@ const UNITS: &[(&str, &str, &str, bool)] = &[
     ("h", "ora", "ore", true),
     ("t", "tonnellata", "tonnellate", true),
     ("ha", "ettaro", "ettari", false),
+    ("yd", "iarda", "iarde", true),
+    ("lbs", "libbra", "libbre", true),
+    ("oz", "oncia", "once", true),
+    ("gal", "gallone", "galloni", false),
+    ("mph", "miglio orario", "miglia orarie", false),
+    ("nmi", "miglio nautico", "miglia nautiche", false),
+    ("kt", "nodo", "nodi", false),
+    ("kts", "nodo", "nodi", false),
 ];
 /// Words after “2 ha” that make “ha” the verb (“il 2 ha vinto”, “il 2 ha un vantaggio”), not hectares.
 const HA_VERB_NEXT_WORDS: &str =

@@ -551,8 +551,30 @@ const UNIT_WORDS: &[(&str, &str, &str)] = &[
     ("hlö", "henkilö", "henkilöä"),
     ("ha", "hehtaari", "hehtaaria"),
     ("snt", "sentti", "senttiä"),
+    ("mi", "maili", "mailia"),
+    ("yd", "jaardi", "jaardia"),
+    ("ft", "jalka", "jalkaa"),
+    ("lb", "pauna", "paunaa"),
+    ("lbs", "pauna", "paunaa"),
+    ("oz", "unssi", "unssia"),
+    ("gal", "gallona", "gallonaa"),
+    ("mph", "maili tunnissa", "mailia tunnissa"),
+    ("nmi", "merimaili", "merimailia"),
+    ("GHz", "gigahertsi", "gigahertsiä"),
+    ("MHz", "megahertsi", "megahertsiä"),
+    ("kHz", "kilohertsi", "kilohertsiä"),
+    ("Hz", "hertsi", "hertsiä"),
+    ("GB", "gigatavu", "gigatavua"),
+    ("MB", "megatavu", "megatavua"),
+    ("KB", "kilotavu", "kilotavua"),
+    ("kB", "kilotavu", "kilotavua"),
+    ("TB", "teratavu", "teratavua"),
+    ("kW", "kilowatti", "kilowattia"),
+    ("MW", "megawatti", "megawattia"),
+    ("GW", "gigawatti", "gigawattia"),
 ];
-const UNIT_RX: &str = r"(h|min|sek|ms|s|vrk|kk|tl|rkl|kpl|hlö|ha|snt)";
+const UNIT_RX: &str =
+    r"(min|sek|vrk|rkl|kpl|hlö|snt|lbs|gal|mph|nmi|GHz|MHz|kHz|ms|kk|tl|ha|mi|yd|ft|lb|oz|Hz|GB|MB|KB|kB|TB|kW|MW|GW|h|s)";
 
 fn fi_units(t: String, c: &mut Ctx) -> String {
     c.sub(&rx(&[r"(?<![\w.,])(\d+(?:,\d+)?)(", SP, r"?)", UNIT_RX, r"\.?(?![\w/²³])"].concat()), &t, |m| {

@@ -14,6 +14,7 @@ use super::super::{Ctx, chars_before, full, g, matches_at_start, py_int, rx, sea
 use super::{LangRule, digit_words, words};
 
 pub(super) const RULES: &[LangRule] = &[
+    ("ro.abbrev", ro_abbrev),
     ("ro.ordinal-roman", ro_ordinal_roman),
     ("ro.money-code", ro_money_code),
     ("ro.money-range", ro_money_range),
@@ -376,16 +377,66 @@ fn ro_big(t: String, c: &mut Ctx) -> String {
     })
 }
 
+// ------------------------------------------------------------------------------------------------ abbreviations
+
+fn ro_abbrev(t: String, c: &mut Ctx) -> String {
+    c.sub(&rx(r"(?<![\w-])(d-l|d-na|d-ra)(?![\w-])"), &t, |m| {
+        Some(
+            match g(m, 1) {
+                "d-l" => "domnul",
+                "d-na" => "doamna",
+                _ => "domnișoara",
+            }
+            .to_string(),
+        )
+    })
+}
+
 // ------------------------------------------------------------------------------------------------ units
 
+/// Imperial units: (abbr, singular, plural, sg_fem, pl_fem).
+const IMPERIAL_UNITS: &[(&str, &str, &str, bool, bool)] = &[
+    ("nmi", "milă marină", "mile marine", true, true),
+    ("mph", "milă pe oră", "mile pe oră", true, true),
+    ("lbs", "livră", "livre", true, true),
+    ("lb", "livră", "livre", true, true),
+    ("mi", "milă", "mile", true, true),
+    ("yd", "iard", "iarzi", false, false),
+    ("ft", "picior", "picioare", false, true),
+    ("oz", "uncie", "uncii", true, true),
+    ("gal", "galon", "galoane", false, true),
+];
+
 fn ro_units(t: String, c: &mut Ctx) -> String {
-    c.sub(&rx(&format!(r"(?<![\w.,\-–~])((?:{INTEGER})(?:,\d+)?){SP}?ha(?!\w)")), &t, |m| {
+    let t = c.sub(&rx(&format!(r"(?<![\w.,\-–~])((?:{INTEGER})(?:,\d+)?){SP}?ha(?!\w)")), &t, |m| {
         let spoken = words(&format!("{} kg", g(m, 1)), "ro");
         if let Some(h) = spoken.strip_suffix("kilograme").filter(|h| h.ends_with(' ')) {
             return Some(format!("{h}hectare"));
         }
         spoken.strip_suffix("kilogram").filter(|h| h.ends_with(' ')).map(|h| format!("{h}hectar"))
-    })
+    });
+    c.sub(
+        &rx(&format!(r"(?<![\w.,\-–~])((?:{INTEGER})(?:,\d+)?){SP}?(nmi|mph|lbs|lb|mi|yd|ft|oz|gal)(?![\w-])")),
+        &t,
+        |m| {
+            let (num, u) = (g(m, 1), g(m, 2));
+            let &(_, one, many, sg_fem, pl_fem) = IMPERIAL_UNITS.iter().find(|x| x.0 == u)?;
+            if num.contains(',') {
+                return Some(format!("{} {many}", words(num, "ro")));
+            }
+            let n = py_int(&num.replace('.', ""));
+            let w = words(num, "ro");
+            if n == 1 {
+                Some(format!("{}{one}", if sg_fem { "o " } else { "un " }))
+            } else {
+                Some(format!(
+                    "{}{}{many}",
+                    if pl_fem { feminine(&w, false) } else { w },
+                    if needs_de(n) { " de " } else { " " }
+                ))
+            }
+        },
+    )
 }
 
 fn ro_hour(t: String, c: &mut Ctx) -> String {

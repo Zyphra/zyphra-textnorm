@@ -15,8 +15,11 @@ pub(in crate::prepass) const EARLY: &[LangRule] = &[
     ("all.plus-sign", all_plus_sign),
     ("all.fraction-char", all_fraction_char),
 ];
+/// Run right after `ch.midbullet` and before the language's own rules.
+pub(in crate::prepass) const PRE_LANG: &[LangRule] = &[("all.unit-normalize", all_unit_normalize)];
 /// Run after the language's own rules.
-pub(in crate::prepass) const LATE: &[LangRule] = &[("all.leading-zero", all_leading_zero)];
+pub(in crate::prepass) const LATE: &[LangRule] =
+    &[("all.dotted-code", all_dotted_code), ("all.leading-zero", all_leading_zero)];
 
 fn verbatim(s: &str) -> String {
     format!("\u{e000}{s}\u{e001}")
@@ -152,6 +155,37 @@ const WWW: &[(&str, &str)] = &[
 const SPELLED: [&str; 4] = ["asdf", "qwerty", "api", "edu"];
 const SPELL_SHORT: [&str; 3] = ["es", "it", "fr"];
 const LETTER_NAMES: &[(&str, [&str; 26])] = &[
+    (
+        "ar",
+        [
+            "إيه",
+            "بي",
+            "سي",
+            "دي",
+            "إي",
+            "إف",
+            "جي",
+            "إتش",
+            "آي",
+            "جيه",
+            "كيه",
+            "إل",
+            "إم",
+            "إن",
+            "أو",
+            "بي",
+            "كيو",
+            "آر",
+            "إس",
+            "تي",
+            "يو",
+            "في",
+            "دبليو",
+            "إكس",
+            "واي",
+            "زد",
+        ],
+    ),
     (
         "he",
         [
@@ -2607,4 +2641,157 @@ fn all_dollar_prefix(t: String, c: &mut Ctx) -> String {
     c.sub(&rx(&format!(r"{lb}({amount}){scale}[ \x{{A0}}]?({pre})\$(?![{e}$])")), &t, |m| {
         dp_rewrite(&lang, forms, &m[0], g(m, 3), g(m, 1), g(m, 2), "", false)
     })
+}
+
+// ------------------------------------------------------------------------------------------------- unit normalize
+
+/// Canonicalize Hz / tech-unit casing and convert dot-decimals before unambiguous SI/tech units in comma-decimal
+/// languages, skipping verbatim spans.
+fn all_unit_normalize(t: String, c: &mut Ctx) -> String {
+    let lang = c.lang().to_string();
+    let lower_only = matches!(lang.as_str(), "de" | "it");
+    let keep_lower = matches!(lang.as_str(), "en" | "sv" | "vi" | "zh");
+
+    // 1. Hz casing canonicalization after a number
+    let t = c.sub(
+        &rx(r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,/-])(\d+(?:[.,]\d+)?)([ \t\x{A0}]?)((?i:[gmk]?hz))(?![\w/])"),
+        &t,
+        |m| {
+            if m.get(1).is_none() {
+                return None;
+            }
+            let (num, sp, unit) = (g(m, 1), g(m, 2), g(m, 3));
+            // `mHz` (lowercase m, uppercase H, lowercase z) is SI millihertz, never megahertz.
+            if unit == "mHz" {
+                return None;
+            }
+            let low = unit.to_ascii_lowercase();
+            let target = if lower_only {
+                low.as_str()
+            } else {
+                let canon = match low.as_str() {
+                    "ghz" => "GHz",
+                    "mhz" => "MHz",
+                    "khz" => "kHz",
+                    _ => "Hz",
+                };
+                if unit == canon || (keep_lower && unit == low) {
+                    return None;
+                }
+                canon
+            };
+            if unit == target {
+                return None;
+            }
+            Some(format!("{num}{sp}{target}"))
+        },
+    );
+
+    // 2. For de/it, also lowercase uppercase byte/power units (GB/MB/KB/TB/kW/MW/GW -> gb/mb/kb/tb/kw/mw/gw)
+    //    so their lowercase-only measurements.tsv grammars expand them (never touching mixed-case Gb/Mb/Kb/Tb).
+    let t = if lower_only {
+        c.sub(
+            &rx(r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,/-])(\d+(?:[.,]\d+)?)([ \t\x{A0}]?)(GB|MB|KB|TB|kW|MW|GW)(?![\w/])"),
+            &t,
+            |m| {
+                if m.get(1).is_none() {
+                    return None;
+                }
+                Some(format!("{}{}{}", g(m, 1), g(m, 2), g(m, 3).to_ascii_lowercase()))
+            },
+        )
+    } else {
+        t
+    };
+
+    // 3. Dot-to-comma decimal conversion before unambiguous multi-char SI/tech units for strict comma-decimal langs.
+    if matches!(lang.as_str(), "de" | "fr" | "es" | "it" | "pt") {
+        c.sub(
+            &rx(
+                r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,/-])(\d+)\.(\d{1,2})([ \t\x{A0}]?)(GHz|MHz|kHz|Hz|ghz|mhz|khz|hz|GB|MB|KB|kB|TB|gb|mb|kb|tb|km|cm|mm|kg|mg|ml|mL|ms|dB|kWh|mAh|hPa|kPa|MPa|kW|MW|GW|mW|kw|mw|gw|kV|mV|mA|Gbps|Mbps|kbps|kcal)(?![\w/])",
+            ),
+            &t,
+            |m| {
+                if m.get(1).is_none() {
+                    return None;
+                }
+                Some(format!("{},{}{}{}", g(m, 1), g(m, 2), g(m, 3), g(m, 4)))
+            },
+        )
+    } else {
+        t
+    }
+}
+
+// ------------------------------------------------------------------------------------------------- dotted codes
+
+const DOTTED_CODE_UNITS: &[&str] = &[
+    "g", "m", "l", "s", "h", "t", "b", "f", "c", "d", "v", "w", "k", "a", "n", "j", "x", "kg", "mg", "cm", "mm", "km",
+    "ml", "dl", "cl", "ms", "ns", "hz", "kb", "mb", "gb", "tb", "pb", "eb", "pa", "db", "ha", "oz", "lb", "lbs", "ft",
+    "mi", "yd", "in", "kw", "mw", "gw", "ghz", "mhz", "khz", "cal", "kcal", "mph", "kph", "nmi", "kt", "kts", "px",
+    "pt", "em", "rem", "vw", "vh", "am", "pm", "st", "nd", "rd", "th", "er", "te", "en", "es", "de", "la", "le", "du",
+    "au", "et", "ou", "og", "och", "und", "bn", "mn", "hr", "yr", "cc", "hp", "kv", "mv", "ma", "um", "nm", "dm", "ug",
+    "ng", "ul", "kj", "mj", "ev", "wh", "ah", "va", "lx", "lm", "sq", "cu", "ly", "pc",
+];
+
+const DOTTED_CODE_CUE: &str = r"(?i)(?<!\w)(?:(?:ieee|wi-fi|wifi|iso|rfc|version|standard|standarden|معيار|إصدار|نسخة|версия|версія|norme|norma|estándar)(?!\w)|ver\.)[ \t\x{A0}:/-]*$";
+
+/// Dotted numeric standards/versions with trailing short ASCII letter(s) (e.g. `802.11b`, `802.11n-standarden`,
+/// `v2.4b`, `1.2.3a`), skipping verbatim spans.
+fn all_dotted_code(t: String, c: &mut Ctx) -> String {
+    let lang = c.lang().to_string();
+    let dot = if lang == "en" { "point" } else { e_words(&lang)[1] };
+    c.sub(
+        &rx(
+            r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,\-−+])([vV])?([0-9]+(?:\.[0-9]+)+)([A-Za-z]{1,4})(?:(-)(?=[A-Za-zÀ-ÖØ-öø-ÿ]{3,})|(?![\w./$€£¥]))",
+        ),
+        &t,
+        |m| {
+            if m.get(2).is_none() {
+                return None;
+            }
+            let whole = m.get(0).expect("group 0");
+            let (prefix, nums, letters, hyphen) = (g(m, 1), g(m, 2), g(m, 3), !g(m, 4).is_empty());
+            let segs: Vec<&str> = nums.split('.').collect();
+            if segs.iter().any(|s| s.len() > 4) {
+                return None;
+            }
+            let has_cue = !prefix.is_empty() || search(DOTTED_CODE_CUE, chars_before(&t, whole.start(), 30));
+            // Reject European dot-grouped thousands numbers (e.g. `4.790.822dkk`, `9.191.160nok`) unless cued.
+            if !has_cue && segs.len() >= 3 && segs[0].len() <= 3 && segs[1..].iter().all(|s| s.len() == 3) {
+                return None;
+            }
+            let low_letters = letters.to_ascii_lowercase();
+
+            // Disambiguation signals to avoid false positives on measurements (2.5g, 1.8m, 3.5l, 10.5s, 2.4Ghz).
+            let sig_a = has_cue || segs.len() >= 3;
+            let sig_b = segs.len() == 2 && segs[0] == "802";
+            let sig_c = !DOTTED_CODE_UNITS.contains(&low_letters.as_str()) && hyphen;
+
+            if !(sig_a || sig_b || sig_c) {
+                return None;
+            }
+
+            let num_spoken = segs
+                .iter()
+                .map(|seg| {
+                    if seg.starts_with('0') && seg.len() > 1 {
+                        code_digits(seg, &lang)
+                    } else {
+                        words(seg, &lang)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(&format!(" {dot} "));
+
+            let mut parts = Vec::new();
+            if !prefix.is_empty() {
+                parts.push(spell(&prefix.to_ascii_lowercase(), &lang));
+            }
+            parts.push(num_spoken);
+            parts.push(spell(letters, &lang));
+            let spoken = verbatim(&parts.join(" "));
+            Some(if hyphen { format!("{spoken} ") } else { spoken })
+        },
+    )
 }

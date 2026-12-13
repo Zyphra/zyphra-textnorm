@@ -832,6 +832,7 @@ const UNITS: &[(&str, &str, &str, bool)] = &[
     ("kWh", "kilowattheure", "kilowattheures", false),
     ("kW", "kilowatt", "kilowatts", false),
     ("MW", "mégawatt", "mégawatts", false),
+    ("GW", "gigawatt", "gigawatts", false),
     ("W", "watt", "watts", false),
     ("kHz", "kilohertz", "kilohertz", false),
     ("MHz", "mégahertz", "mégahertz", false),
@@ -842,9 +843,25 @@ const UNITS: &[(&str, &str, &str, bool)] = &[
     ("Mo", "mégaoctet", "mégaoctets", false),
     ("Ko", "kilooctet", "kilooctets", false),
     ("ko", "kilooctet", "kilooctets", false),
+    ("TB", "téraoctet", "téraoctets", false),
+    ("GB", "gigaoctet", "gigaoctets", false),
+    ("MB", "mégaoctet", "mégaoctets", false),
+    ("KB", "kilooctet", "kilooctets", false),
+    ("kB", "kilooctet", "kilooctets", false),
     ("dB", "décibel", "décibels", false),
+    ("mi", "mille", "milles", false),
+    ("yd", "yard", "yards", false),
+    ("ft", "pied", "pieds", false),
+    ("lbs", "livre", "livres", true),
+    ("oz", "once", "onces", true),
+    ("gal", "gallon", "gallons", false),
+    ("mph", "mille par heure", "milles par heure", false),
+    ("nmi", "mille marin", "milles marins", false),
+    ("kt", "nœud", "nœuds", false),
+    ("kts", "nœud", "nœuds", false),
     ("t", "tonne", "tonnes", true),
     ("kcal", "kilocalorie", "kilocalories", true),
+    ("cal", "calorie", "calories", true),
     ("min", "minute", "minutes", true),
     ("mn", "minute", "minutes", true),
     ("ms", "milliseconde", "millisecondes", true),
@@ -861,6 +878,10 @@ fn fr_measure(t: String, c: &mut Ctx) -> String {
         |m| {
             let (sign, i, dec) = (g(m, 1), g(m, 2), g(m, 3));
             let u = UNITS.iter().find(|x| x.0 == g(m, 4)).expect("unit");
+            let end = m.get(0).expect("group 0").end();
+            if u.0 == "mi" && t[end..].starts_with('-') {
+                return None; // mi-saison, mi-2020
+            }
             let before_last = g(m, 0).chars().rev().nth(1).unwrap_or(' ');
             if u.0 == "s" && dec.is_empty() && full(r"[1-9]0|1[0-9]{2}0|20[0-9]0", i) && before_last.is_ascii_digit() {
                 return None; // 80s, 1960s: a decade (the grammar reads les 80s as the eighties)

@@ -571,7 +571,7 @@ fn sk_units(t: String, c: &mut Ctx) -> String {
     let gen_sg: &[(&str, &str)] =
         &[("h", "hodiny"), ("min", "minúty"), ("s", "sekundy"), ("dl", "decilitra"), ("cl", "centilitra")];
     let s: &str = &t;
-    c.sub(
+    let t2 = c.sub(
         &rx(r"(?<![\w.,/:])(\d+(?:,\d+)?)(?: ?[–-] ?(\d+))? ?(hod\.|hod|h|min\.|min|sek\.|sek|dl|cl)(?![\w/])"),
         &t,
         |m| {
@@ -603,6 +603,52 @@ fn sk_units(t: String, c: &mut Ctx) -> String {
                 return Some(format!("{} až {}{dot}", words(a, "sk"), unit_words(b, unit)));
             }
             Some(format!("{}{dot}", unit_words(a, unit)))
+        },
+    );
+    // Missing frequency/byte/imperial units: [sg, few (2-4), many (5+/gen_pl), gender, gen_sg].
+    const EXTRA_UNITS: &[(&str, [&str; 5])] = &[
+        ("MHz", ["megahertz", "megahertze", "megahertzov", "m", "megahertza"]),
+        ("kHz", ["kilohertz", "kilohertze", "kilohertzov", "m", "kilohertza"]),
+        ("KB", ["kilobajt", "kilobajty", "kilobajtov", "m", "kilobajta"]),
+        ("yd", ["yard", "yardy", "yardov", "m", "yardu"]),
+        ("ft", ["stopa", "stopy", "stôp", "f", "stopy"]),
+        ("lb", ["libra", "libry", "libier", "f", "libry"]),
+        ("lbs", ["libra", "libry", "libier", "f", "libry"]),
+        ("oz", ["unca", "unce", "uncí", "f", "unce"]),
+        ("gal", ["galón", "galóny", "galónov", "m", "galóna"]),
+        ("mph", ["míľa za hodinu", "míle za hodinu", "míľ za hodinu", "f", "míle za hodinu"]),
+        ("nmi", ["námorná míľa", "námorné míle", "námorných míľ", "f", "námornej míle"]),
+    ];
+    let s2: &str = &t2;
+    c.sub(
+        &rx(r"(?<![\w.,/:])(\d+(?:[,.]\d+)?)(?: ?[–-] ?(\d+))? ?(MHz|kHz|KB|nmi|mph|lbs|lb|yd|ft|oz|gal)(?![\w/])"),
+        &t2,
+        |m| {
+            let (a, b, u) = (g(m, 1), g(m, 2), g(m, 3));
+            let [sg, few, many, gender, g_sg] = EXTRA_UNITS.iter().find(|kv| kv.0 == u)?.1;
+            let prep = prep_before(s2, start(m));
+            let has_dec = a.contains(',') || a.contains('.');
+            if GEN_PREPS.contains(&prep.as_str()) && !has_dec && !b.contains(',') && !b.contains('.') {
+                let x = card(py_int(a), "gen", gender)?;
+                let y = if b.is_empty() { None } else { Some(card(py_int(b), "gen", gender)?) };
+                let last = if b.is_empty() { a } else { b };
+                let noun = if last == "1" { g_sg } else { many };
+                let mid = match y {
+                    Some(y) => format!(" až {y}"),
+                    None => String::new(),
+                };
+                return Some(format!("{x}{mid} {noun}"));
+            }
+            if !b.is_empty() {
+                let nb = py_int(b);
+                let tail = counted(nb, &[sg, few, many, gender]);
+                let head = if has_dec { short_decimal(&a.replace('.', ",")) } else { number_words(py_int(a), gender) };
+                return Some(format!("{head} až {tail}"));
+            }
+            if has_dec {
+                return Some(format!("{} {g_sg}", short_decimal(&a.replace('.', ","))));
+            }
+            Some(counted(py_int(a), &[sg, few, many, gender]))
         },
     )
 }
@@ -802,8 +848,6 @@ fn sk_abbrev(t: String, c: &mut Ctx) -> String {
     let t = c.sub_tpl(&rx(r"\b([Vv]o?) r\. (?=\d{4}\b)"), &t, r"\1 roku ");
     let t = c.sub_tpl(&rx(r"(?<![\w.])r\. (?=\d{4}\b)"), &t, "roku ");
     let t = c.sub_tpl(&rx(r"\b(Ing\.) arch\."), &t, r"\1 architekt");
-    let t =
-        c.sub_tpl(&rx(&format!(r"\b(?:MU|MV|JU|Ph|RN|Paed|Pharm|Th)Dr\.(?= [{UPPER}]\w*(?:ová|á)\b)")), &t, "doktorka");
     let table: &[(&str, &str)] = &[
         ("ul.", "ulica"),
         ("nám.", "námestie"),
@@ -818,13 +862,20 @@ fn sk_abbrev(t: String, c: &mut Ctx) -> String {
         ("pozn.", "poznámka"),
         ("cca", "cirka"),
         ("csc.", "cé es cé"),
+        ("ing.", "inžinier"),
+        ("mgr.", "magister"),
+        ("bc.", "bakalár"),
     ];
     let s: &str = &t;
     c.sub(
-        &rx(r"(?<![\w.])([Uu]l\.|[Nn]ám\.|[Tt]j\.|[Tt]zn\.|a pod\.|atp\.|[Pp]ríp\.|[Kk]ap\.(?= \d)|[Oo]br\.(?= \d)|[Tt]ab\.(?= \d)|[Pp]ozn\.|[Cc]ca|CSc\.)(?!\w)"),
+        &rx(r"(?<![\w.])([Uu]l\.|[Nn]ám\.|[Tt]j\.|[Tt]zn\.|a pod\.|atp\.|[Pp]ríp\.|[Kk]ap\.(?= \d)|[Oo]br\.(?= \d)|[Tt]ab\.(?= \d)|[Pp]ozn\.|[Cc]ca|CSc\.|ing\.|mgr\.|bc\.|(?:MU|MV|JU|Ph|RN|Paed|Pharm|Th|MD)Dr\.)(?!\w)"),
         &t,
         |m| {
             let a = g(m, 1);
+            if a.ends_with("Dr.") {
+                let fem = matches_at_start(&format!(r" [{UPPER}]\w*(?:ová|á)\b"), &s[end(m)..]);
+                return Some((if fem { "doktorka" } else { "doktor" }).to_string());
+            }
             let key = a.to_lowercase();
             let out = lookup(table, &key)?;
             let lower = a.chars().next().is_some_and(char::is_lowercase);

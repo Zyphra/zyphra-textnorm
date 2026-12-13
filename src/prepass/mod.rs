@@ -206,11 +206,12 @@ pub(crate) fn apply_spans<S: AsRef<str>>(
             ctx.rid = id;
             t = f(t, &mut ctx);
         }
-        // the shared and per-language rules (prepass/lang): EARLY after en.url, the language's own and LATE after
-        // the character rules
+        // the shared and per-language rules (prepass/lang): EARLY after en.url, PRE_LANG, the language's own and LATE
+        // after the character rules
         if id == "en.url" {
             t = lang::run(lang::EARLY, t, &mut ctx);
         } else if id == "ch.midbullet" {
+            t = lang::run(lang::PRE_LANG, t, &mut ctx);
             t = lang::run(lang::rules(language), t, &mut ctx);
             t = lang::run(lang::LATE, t, &mut ctx);
         }

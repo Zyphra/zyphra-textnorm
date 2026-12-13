@@ -61,7 +61,7 @@ mod ur;
 mod vi;
 mod zh;
 
-pub(super) use shared::{EARLY, LATE};
+pub(super) use shared::{EARLY, LATE, PRE_LANG};
 
 /// The grammar's reading of `s` without the pre-pass (`words("21", "es") == "veintiuno"`): prototype `common.words`.
 #[allow(dead_code)]

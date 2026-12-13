@@ -142,9 +142,22 @@ fn nl_units(t: String, c: &mut Ctx) -> String {
     let t = c.sub(&rx(r"(\d ?)(km|dm|cm|mm|m)([23])(?![\w²³/])"), &t, |m| {
         Some(format!("{}{}{}", g(m, 1), g(m, 2), if g(m, 3) == "2" { "²" } else { "³" }))
     });
-    // tonnes and hectares: the grammar left “t” and “ha” (5 t → vijf ton, 3 ha → drie hectare)
-    c.sub(&rx(r"(?<![\w.,])(\d[\d.]*(?:,\d+)?)( ?)(t|ha)(?![\w²³/])"), &t, |m| {
-        Some(format!("{} {}", g(m, 1), if g(m, 3) == "t" { "ton" } else { "hectare" }))
+    // tonnes, hectares, and imperial units the grammar leaves as typed
+    c.sub(&rx(r"(?<![\w.,])(\d[\d.]*(?:,\d+)?)( ?)(lbs|mph|nmi|gal|ha|mi|yd|ft|lb|oz|t)(?![\w²³/])"), &t, |m| {
+        let unit = match g(m, 3) {
+            "t" => "ton",
+            "ha" => "hectare",
+            "mi" => "mijl",
+            "yd" => "yard",
+            "ft" => "voet",
+            "lb" | "lbs" => "pond",
+            "oz" => "ons",
+            "gal" => "gallon",
+            "mph" => "mijl per uur",
+            "nmi" => "zeemijl",
+            _ => return None,
+        };
+        Some(format!("{} {unit}", g(m, 1)))
     })
 }
 

@@ -13,12 +13,13 @@ use fancy_regex::Captures;
 use super::super::{Ctx, g, py_int, rx, search};
 #[allow(unused_imports)]
 use super::{LangRule, digit_words, words};
-use crate::text::py_strip;
+use crate::text::{py_capitalize, py_strip};
 
 pub(super) const RULES: &[LangRule] = &[
     ("ru.latin", ru_latin),
     ("ru.city", ru_city),
     ("ru.address", ru_address),
+    ("ru.abbrev", ru_abbrev),
     ("ru.grouped-decimal", ru_grouped_decimal),
     ("ru.money-range", ru_money_range),
     ("ru.cents", ru_cents),
@@ -1731,6 +1732,39 @@ fn ru_address(t: String, c: &mut Ctx) -> String {
             }
             .to_string(),
         )
+    })
+}
+
+fn ru_abbrev(t: String, c: &mut Ctx) -> String {
+    const TABLE: &[(&str, &str)] = &[
+        ("д-р.", "доктор"),
+        ("инж.", "инженер"),
+        ("к-н", "капитан"),
+        ("чл.-кор.", "член-корреспондент"),
+        ("чл.-корр.", "член-корреспондент"),
+    ];
+    let pat = format!(
+        r"{SKIP}(?<![\w\-.])([Чч]л\.-корр?\.|[Дд]-р\.|[Ии]нж\.|[Кк]-н(?={SP}+[А-ЯЁ][а-яё]))(?![\w])"
+    );
+    let s: &str = &t;
+    c.sub(&rx(&pat), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        let tok = g(m, 1);
+        let base = find(TABLE, &tok.to_lowercase())?;
+        let exp = if tok.chars().next().is_some_and(char::is_uppercase) {
+            py_capitalize(base)
+        } else {
+            base.to_string()
+        };
+        let rest = &s[end(m)..];
+        let dot = if tok.ends_with('.') && (py_strip(rest).is_empty() || search(r"^[ \t]*\n", rest)) {
+            "."
+        } else {
+            ""
+        };
+        Some(format!("{exp}{dot}"))
     })
 }
 

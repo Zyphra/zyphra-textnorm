@@ -22,6 +22,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("cs.money-decimal", cs_money_decimal),
     ("cs.per-unit", cs_per_unit),
     ("cs.hectare", cs_hectare),
+    ("cs.units", cs_units),
     ("cs.time", cs_time),
     ("cs.hours", cs_hours),
     ("cs.date", cs_date),
@@ -1281,6 +1282,67 @@ fn cs_hectare(t: String, c: &mut Ctx) -> String {
         }
         Some(format!("{num} {}", if (2..=4).contains(&(n % 100)) { "hektary" } else { "hektarů" }))
     })
+}
+
+fn cs_units(t: String, c: &mut Ctx) -> String {
+    // Missing frequency/byte/imperial units: [sg, few (2-4), many (5+/gen_pl), gender, gen_sg].
+    const EXTRA_UNITS: &[(&str, [&str; 5])] = &[
+        ("MHz", ["megahertz", "megahertzy", "megahertzů", "m", "megahertzu"]),
+        ("kHz", ["kilohertz", "kilohertzy", "kilohertzů", "m", "kilohertzu"]),
+        ("Hz", ["hertz", "hertzy", "hertzů", "m", "hertzu"]),
+        ("MB", ["megabajt", "megabajty", "megabajtů", "m", "megabajtu"]),
+        ("KB", ["kilobajt", "kilobajty", "kilobajtů", "m", "kilobajtu"]),
+        ("TB", ["terabajt", "terabajty", "terabajtů", "m", "terabajtu"]),
+        ("yd", ["yard", "yardy", "yardů", "m", "yardu"]),
+        ("ft", ["stopa", "stopy", "stop", "f", "stopy"]),
+        ("lb", ["libra", "libry", "liber", "f", "libry"]),
+        ("lbs", ["libra", "libry", "liber", "f", "libry"]),
+        ("oz", ["unce", "unce", "uncí", "f", "unce"]),
+        ("gal", ["galon", "galony", "galonů", "m", "galonu"]),
+        ("mph", ["míle za hodinu", "míle za hodinu", "mil za hodinu", "f", "míle za hodinu"]),
+        ("nmi", ["námořní míle", "námořní míle", "námořních mil", "f", "námořní míle"]),
+    ];
+    let s: &str = &t;
+    c.sub(
+        &rx(r"(?<![\w.,/:])(\d+(?:[,.]\d+)?)(?: ?[–-] ?(\d+))? ?(MHz|kHz|Hz|MB|KB|TB|nmi|mph|lbs|lb|yd|ft|oz|gal)(?![\w/])"),
+        &t,
+        |m| {
+            let (a, b, u) = (g(m, 1), g(m, 2), g(m, 3));
+            let [sg, few, many, gender, g_sg] = EXTRA_UNITS.iter().find(|kv| kv.0 == u)?.1;
+            let prep = prep_before(s, start(m));
+            let has_dec = a.contains(',') || a.contains('.');
+            if GEN_PREPS.contains(&prep.as_str()) && !has_dec && !b.contains(',') && !b.contains('.') {
+                let x = card(py_int(a), "gen", gender)?;
+                let y = if b.is_empty() { None } else { Some(card(py_int(b), "gen", gender)?) };
+                let last = if b.is_empty() { a } else { b };
+                let noun = if last == "1" { g_sg } else { many };
+                let mid = match y {
+                    Some(y) => format!(" až {y}"),
+                    None => String::new(),
+                };
+                return Some(format!("{x}{mid} {noun}"));
+            }
+            let form_of = |n: u128| {
+                if n == 1 {
+                    sg
+                } else if (2..=4).contains(&(n % 100)) {
+                    few
+                } else {
+                    many
+                }
+            };
+            if !b.is_empty() {
+                let nb = py_int(b);
+                let head = if has_dec { words(&a.replace('.', ","), "cs") } else { cs_nominative(py_int(a), gender) };
+                return Some(format!("{head} až {} {}", cs_nominative(nb, gender), form_of(nb)));
+            }
+            if has_dec {
+                return Some(format!("{} {g_sg}", words(&a.replace('.', ","), "cs")));
+            }
+            let n = py_int(a);
+            Some(format!("{} {}", cs_nominative(n, gender), form_of(n)))
+        },
+    )
 }
 
 /// Currencies the grammar leaves unread: forms after 1, after 2-4, after 5+, gender, genitive singular.

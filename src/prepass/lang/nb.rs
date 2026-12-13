@@ -141,20 +141,36 @@ fn nb_units(t: String, c: &mut Ctx) -> String {
 }
 
 fn nb_units_more(t: String, c: &mut Ctx) -> String {
-    c.sub(&rx(r"(?<![\w.,])(\d+(?:,\d+)?)( ?)(ha|spsk)(\.)?(?![\w/²³-])"), &t, |m| {
-        let unit = if g(m, 3) == "ha" {
-            "hektar"
-        } else if g(m, 1) == "1" {
-            "spiseskje"
-        } else {
-            "spiseskjeer"
+    c.sub(&rx(r"(?<![\w.,])(\d+(?:,\d+)?)( ?)(spsk|lbs|mph|nmi|gal|ha|yd|ft|lb|oz|mi)(\.)?(?![\w/²³-])"), &t, |m| {
+        let (num, sp, sym, dot_raw) = (g(m, 1), g(m, 2), g(m, 3), g(m, 4));
+        let end = m.get(0).unwrap().end();
+        if sym == "mi"
+            && !sp.is_empty()
+            && dot_raw.is_empty()
+            && !matches_at_start(r#"[ \t\x{A0}]*(?:$|\n|[.,;:!?)\]"»”'—–-])"#, &t[end..])
+        {
+            return None; // Norwegian possessive "mi" ("my")
+        }
+        let one = num == "1";
+        let unit = match sym {
+            "ha" => "hektar",
+            "spsk" => if one { "spiseskje" } else { "spiseskjeer" },
+            "yd" => "yard",
+            "ft" => "fot",
+            "lb" | "lbs" => "pund",
+            "oz" => if one { "unse" } else { "unser" },
+            "gal" => "gallon",
+            "mph" => "miles per time",
+            "nmi" => if one { "nautisk mil" } else { "nautiske mil" },
+            "mi" => if one { "mile" } else { "miles" },
+            _ => return None,
         };
-        let dot = if !g(m, 4).is_empty() && matches_at_start(r"[ \t]*(?:\n|$)", &t[m.get(0).unwrap().end()..]) {
+        let dot = if !dot_raw.is_empty() && matches_at_start(r"[ \t]*(?:\n|$)", &t[end..]) {
             "."
         } else {
             ""
         };
-        Some(format!("{}{}{unit}{dot}", g(m, 1), g(m, 2)))
+        Some(format!("{num} {unit}{dot}"))
     })
 }
 

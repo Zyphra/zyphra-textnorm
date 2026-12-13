@@ -28,6 +28,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("sv.en-miljon", sv_en_miljon),
     ("sv.abbrev", sv_abbrev),
     ("sv.regnal", sv_regnal),
+    ("sv.era-year", sv_era_year),
     ("sv.year", sv_year),
     ("sv.unit-groups", sv_unit_groups),
 ];
@@ -315,6 +316,53 @@ static SV_CUES: YearCues = YearCues {
     span_words: "och|till|eller",
     to_word: "till",
 };
+
+fn sv_era_year(t: String, c: &mut Ctx) -> String {
+    // Part A: Years with era suffix (e.g. 1000 f.Kr., 1100 f.Kr., 550 f.Kr., 2000 e.Kr., 1000 f.v.t.)
+    let t = c.sub(
+        &rx(r"(?<![\w.,:/–-])(\d{3,4})\s*(?i:(f\.?\s*kr\.?|e\.?\s*kr\.?|f\.\s*v\.\s*t\.?|e\.\s*v\.\s*t\.?|v\.\s*t\.?))(?![\w])"),
+        &t,
+        |m| {
+            let year_str = g(m, 1);
+            if year_str.starts_with('0') {
+                return None;
+            }
+            let era_key: String =
+                g(m, 2).chars().filter(|ch| ch.is_alphabetic()).flat_map(char::to_lowercase).collect();
+            let era_spoken = match era_key.as_str() {
+                "fkr" => "före Kristus",
+                "ekr" => "efter Kristus",
+                "fvt" => "före vår tideräkning",
+                "evt" => "efter vår tideräkning",
+                "vt" => "vår tideräkning",
+                _ => return None,
+            };
+            let y = py_int(year_str);
+            let year_spoken = if (1100..=1999).contains(&y) { sv_year_words(y) } else { words(year_str, "sv") };
+            Some(format!("{year_spoken} {era_spoken}"))
+        },
+    );
+    // Part B: Decades 1000-talet / 2000-talet / 2000s (fixing tiohundratalet / tjugohundratalet)
+    let t = c.sub(&rx(r"(?<![\w.,])(1000|2000)-tal(et|ets|s[a-zåäöé]*)?\b"), &t, |m| {
+        let head = if g(m, 1) == "1000" { "tusen" } else { "tvåtusen" };
+        Some(format!("{head}tal{}", g(m, 2)))
+    });
+    let t = c.sub(&rx(r"(?<![\w.,])(1000|2000)'?s\b"), &t, |m| {
+        Some(if g(m, 1) == "1000" { "tusentalet" } else { "tvåtusentalet" }.to_string())
+    });
+    // Part C: Month + Year where sv/date.rs format_year produces tiohundra/tjugohundra
+    let months = SV_MONTHS.join("|");
+    let p = format!(r"(?i:\b({months})(,?\s+))(\d{{4}})(?![\w]|[.,:/]\d|[–-]\d)");
+    c.sub(&rx(&p), &t, |m| {
+        let year_str = g(m, 3);
+        let y = py_int(year_str);
+        if (1000..=1099).contains(&y) || (2000..=2009).contains(&y) || y >= 2100 {
+            Some(format!("{}{}{}", g(m, 1), g(m, 2), words(year_str, "sv")))
+        } else {
+            None
+        }
+    })
+}
 
 fn sv_year(t: String, c: &mut Ctx) -> String {
     nordic_year(t, c, &SV_CUES)
