@@ -16,6 +16,7 @@ use crate::text::{py_capitalize, py_strip};
 
 pub(super) const RULES: &[LangRule] = &[
     ("bg.abbrev", bg_abbrev),
+    ("bg.model-code", bg_model_code),
     ("bg.decade", bg_decade),
     ("bg.date-range", bg_date_range),
     ("bg.ordinal-def", bg_ordinal_def),
@@ -115,9 +116,35 @@ fn ordinal(n: u64, ending: &str) -> String {
     if head.is_empty() { word } else { format!("{head} {word}") }
 }
 
-fn bg_decade(t: String, c: &mut Ctx) -> String {
-    let pat = format!(r"{SKIP}{LB}(\d{{0,2}}[1-9]0-те){SP}+(години|год\.|г\.)(?![\w])");
+/// Common Bulgarian function words that may appear capitalized at sentence start before a real negative number
+/// (e.g. `От -5 до +5`, `При -10 градуса`), so they must not be mistaken for a model prefix like `Il -76` or `Су -27`.
+const BG_CODE_STOP: &[&str] = &[
+    "а", "аз", "ако", "без", "бе", "в", "вие", "във", "го", "ги", "да", "до", "е", "за", "и", "из", "или", "им",
+    "към", "ли", "му", "на", "над", "не", "ние", "но", "още", "плюс", "по", "под", "при", "с", "са", "само", "си",
+    "със", "те", "ти", "то", "той", "тя", "че",
+];
+
+/// Spaced hyphenated model/equipment codes (`Il -76`, `MiG -29`, `Су -27`): strip the stray hyphen so the grammar
+/// does not read `-76` as a negative number (`минус седемдесет и шест`).
+fn bg_model_code(t: String, c: &mut Ctx) -> String {
+    let pat = format!(
+        r"{SKIP}(?<![\w\-])([A-Z][A-Za-z]{{0,4}}|[А-Я][А-Яа-я]{{0,3}}){SP}+-(\d{{1,5}}){RB}(?!{SP}?(?:°|%|‰|градус|лв\.?|€|\$|EUR|USD|BGN))"
+    );
     c.sub(&rx(&pat), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        let prefix = g(m, 1);
+        if BG_CODE_STOP.contains(&prefix.to_lowercase().as_str()) {
+            return None;
+        }
+        Some(format!("{prefix} {}", g(m, 2)))
+    })
+}
+
+fn bg_decade(t: String, c: &mut Ctx) -> String {
+    let pat = format!(r"{SKIP}{LB}(\d{{0,2}}[1-9]0){SP}*-{SP}*те{SP}+(години|год\.|г\.)(?![\w])");
+    let t = c.sub(&rx(&pat), &t, |m| {
         if skipped(m) {
             return None;
         }
@@ -128,7 +155,23 @@ fn bg_decade(t: String, c: &mut Ctx) -> String {
         } else {
             ""
         };
-        Some(format!("{}{dot}", g(m, 1)))
+        Some(format!("{}-те{dot}", g(m, 1)))
+    });
+    // Spaced decade without trailing `години`, e.g. `1970 - те` or `през 70 - те`.
+    let pat4 = format!(r"{SKIP}{LB}((?:19|20)[1-9]0)(?:{SP}+-{SP}*|-{SP}+)те(?![\w\-])");
+    let t = c.sub(&rx(&pat4), &t, |m| (!skipped(m)).then(|| format!("{}-те", g(m, 1))));
+    let pat2 = format!(r"{SKIP}{LB}([1-9]0)(?:{SP}+-{SP}*|-{SP}+)те(?![\w\-])");
+    c.sub(&rx(&pat2), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        if !search(r"(?i)(?:^|[^\w])(?:от|през|след|до|в|във|около|на)[ \x{A0}]+$", &t[..start(m)]) {
+            return None;
+        }
+        if search(&format!(r"^{SP}+(?:са|бяха|имат|ще|не|се|си)(?![\w])"), &t[end(m)..]) {
+            return None;
+        }
+        Some(format!("{}-те", g(m, 1)))
     })
 }
 
@@ -180,13 +223,14 @@ fn bg_date_range(t: String, c: &mut Ctx) -> String {
 }
 
 fn bg_ordinal_def(t: String, c: &mut Ctx) -> String {
-    let pat = format!(r"{SKIP}{LB}(\d{{1,9}})-([а-я]{{1,6}})(?![\w\-])");
+    let pat = format!(r"{SKIP}{LB}(\d{{1,9}}){SP}*-{SP}*([а-я]{{1,6}})(?![\w\-])");
     c.sub(&rx(&pat), &t, |m| {
         if skipped(m) {
             return None;
         }
         let (n, suffix) = (py_int(g(m, 1)) as u64, g(m, 2));
-        if !search(r"\d", &words(&m[0], "bg")) {
+        let tight = format!("{}-{suffix}", g(m, 1));
+        if !search(r"\d", &words(&tight, "bg")) {
             return None; // the grammar reads it
         }
         for e in ORD_END {
@@ -455,6 +499,17 @@ fn bg_money_decimal(t: String, c: &mut Ctx) -> String {
 }
 
 fn bg_range(t: String, c: &mut Ctx) -> String {
+    // Equal hyphenated numbers (`6-6`, `0-0`, `3-3`): never an ordinal range (`шеста до шеста`), read as score (`шест на шест`).
+    let eq_pat = format!(
+        r"{SKIP}{LB}(0|[1-9]\d{{0,2}})[-–](0|[1-9]\d{{0,2}}){RB}(?!{SP}?(?:%|€|\$|лв\.?|EUR|USD|BGN|kg|mg|km|cm|mm|ml|кг|км|см|мм|мл|[gmlлм](?![\w])|{UNIT_RX}))"
+    );
+    let t = c.sub(&rx(&eq_pat), &t, |m| {
+        if skipped(m) || g(m, 1) != g(m, 2) {
+            return None;
+        }
+        let w = words(g(m, 1), "bg");
+        Some(format!("{w} на {w}"))
+    });
     let pat = format!(r"{SKIP}{LB}({NUM}){SP}?[–—]{SP}?({NUM}){RB}(?:({SP}?){UNIT_RX})?(?={SP}?\S)");
     c.sub(&rx(&pat), &t, |m| {
         if skipped(m) {

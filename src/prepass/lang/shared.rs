@@ -2731,7 +2731,8 @@ const DOTTED_CODE_UNITS: &[&str] = &[
     "mi", "yd", "in", "kw", "mw", "gw", "ghz", "mhz", "khz", "cal", "kcal", "mph", "kph", "nmi", "kt", "kts", "px",
     "pt", "em", "rem", "vw", "vh", "am", "pm", "st", "nd", "rd", "th", "er", "te", "en", "es", "de", "la", "le", "du",
     "au", "et", "ou", "og", "och", "und", "bn", "mn", "hr", "yr", "cc", "hp", "kv", "mv", "ma", "um", "nm", "dm", "ug",
-    "ng", "ul", "kj", "mj", "ev", "wh", "ah", "va", "lx", "lm", "sq", "cu", "ly", "pc",
+    "ng", "ul", "kj", "mj", "ev", "wh", "ah", "va", "lx", "lm", "sq", "cu", "ly", "pc", "gbps", "mbps", "kbps", "kwh",
+    "mah", "hpa", "kpa", "mpa",
 ];
 
 const DOTTED_CODE_CUE: &str = r"(?i)(?<!\w)(?:(?:ieee|wi-fi|wifi|iso|rfc|version|standard|standarden|معيار|إصدار|نسخة|версия|версія|norme|norma|estándar)(?!\w)|ver\.)[ \t\x{A0}:/-]*$";
@@ -2762,6 +2763,15 @@ fn all_dotted_code(t: String, c: &mut Ctx) -> String {
                 return None;
             }
             let low_letters = letters.to_ascii_lowercase();
+            // Multi-letter measurement/SI units after a 2-segment decimal without a `v` prefix (e.g. `Wi-Fi 2.4GHz`,
+            // `IEEE 5.0GHz`, `standard 1.5GB`) are measurements, never dotted standard/version codes.
+            if prefix.is_empty()
+                && segs.len() == 2
+                && low_letters.len() >= 2
+                && DOTTED_CODE_UNITS.contains(&low_letters.as_str())
+            {
+                return None;
+            }
 
             // Disambiguation signals to avoid false positives on measurements (2.5g, 1.8m, 3.5l, 10.5s, 2.4Ghz).
             let sig_a = has_cue || segs.len() >= 3;

@@ -703,7 +703,27 @@ fn ko_month(t: String, c: &mut Ctx) -> String {
 }
 
 fn ko_weekday(t: String, c: &mut Ctx) -> String {
-    c.sub_tpl(&rx(r"(?<=\d일)\s?[(（]([월화수목금토일])[)）](?=[가-힣.,!?])"), &t, r" \1요일")
+    let t = c.sub_tpl(&rx(r"(?<=\d일)\s?[(（]([월화수목금토일])[)）](?=[가-힣.,!?])"), &t, r" \1요일");
+    // The ko grammar unconditionally expands any lone 월/화/수/목/금/토/일 to a weekday (e.g. 수 → 수요일),
+    // corrupting ubiquitous words like -(으)ㄹ 수 있다/없다, 할 일, 목, 화, 금. Keep lone weekday chars verbatim
+    // unless they appear in an explicit weekday context: parenthesized `(수)`, weekday lists/ranges (`월/수/금`,
+    // `월, 수, 금`, `월~금`, `월〜금`, `월·수`), or immediately following a date (`5월 3일 수`, `2024.05.03 수`).
+    c.sub(&rx(r"\x{E000}[^\x{E001}]*\x{E001}|(?<![가-힣\d])([월화수목금토일])(?![가-힣])"), &t, |m| {
+        if m.get(1).is_none() {
+            return None;
+        }
+        let (s, e) = span(m);
+        let head = &t[..s];
+        let tail = &t[e..];
+        let paren = search(r"[(（][ \t\x{A0}]*$", head) && matches_at_start(r"[ \t\x{A0}]*[)）]", tail);
+        let list_prev = search(r"(?<![가-힣\d])[월화수목금토일][ \t\x{A0}]*[/,·・~～∼〜\-–][ \t\x{A0}]*$", head);
+        let list_next = matches_at_start(r"[ \t\x{A0}]*[/,·・~～∼〜\-–][ \t\x{A0}]*[월화수목금토일](?![가-힣])", tail);
+        let after_date = search(r"(?:\d일|\d{1,4}[./-]\d{1,2}(?:[./-]\d{1,2})?\.?)\s+$", head);
+        if paren || list_prev || list_next || after_date {
+            return None;
+        }
+        Some(format!("\u{e000}{}\u{e001}", g(m, 1)))
+    })
 }
 
 fn ko_decimal(t: String, c: &mut Ctx) -> String {
