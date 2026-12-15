@@ -343,7 +343,7 @@ fn card(n: u128, case: &str, gender: &str) -> Option<String> {
 }
 
 /// The genitive cardinal used with masculine-personal nouns (dwóch, trzech, pięciu).
-fn gen_numeral(n: u128) -> Option<String> {
+pub(super) fn gen_numeral(n: u128) -> Option<String> {
     card(n, "gen", "m")
 }
 

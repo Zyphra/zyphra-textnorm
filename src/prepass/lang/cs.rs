@@ -301,7 +301,7 @@ fn nchars(s: &str) -> usize {
 }
 
 /// The cardinal n in `case` (gen, dat, loc, ins); `gender` m/f picks the forms of 1.
-fn card(n: u128, case: &str, gender: &str) -> Option<String> {
+pub(super) fn card(n: u128, case: &str, gender: &str) -> Option<String> {
     let i = CASES.iter().position(|c| *c == case)?;
     if n == 1 {
         return lookup(ONE, gender).map(|f| nth(f, i).to_string());

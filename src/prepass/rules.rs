@@ -1105,17 +1105,6 @@ pub(super) fn en_range(t: T, c: &mut Ctx) -> T {
     c.sub_tpl(&rx(r"(?<![\w.])([a-zA-Z]) - (?=\d)"), &t, r"\1 minus ")
 }
 
-pub(super) fn en_ratio(t: T, c: &mut Ctx) -> T {
-    c.sub(&rx(r"(?<![\w:.])(\d{1,3}):(\d{1,3})(?![\w:]|\.\d)"), &t, |m| {
-        let w = m.get(0).expect("group 0");
-        let cue = matches_at_start(
-            r"\s+(?:ratio|split|mix|odds|aspect|scale|margin|majority|lead|win|victory|vote)",
-            &t[w.end()..],
-        ) || search(r"(?i)\b(?:ratio|odds|aspect ratio|scale|mix|split)\s+(?:of\s+)?$", &t[..w.start()]);
-        cue.then(|| format!("{} to {}", g(m, 1), g(m, 2)))
-    })
-}
-
 pub(super) fn en_feet(t: T, c: &mut Ctx) -> T {
     let t = c.sub(&rx(r#"(?<![\w.])(\d+)\s?[′'](?:\s?(\d+(?:\.\d+)?)\s?(?:″|"|''))"#), &t, |m| {
         let (a, b) = (g(m, 1), g(m, 2));

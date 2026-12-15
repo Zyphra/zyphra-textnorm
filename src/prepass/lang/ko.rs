@@ -100,7 +100,7 @@ fn kept(s: &str, end: usize, span: &str, mine: &str) -> bool {
 }
 
 /// `mine` for the match at `start`, with a space before it when it is glued to a Hangul word (우유2개 → 우유 두 개).
-fn put(s: &str, start: usize, mine: &str) -> String {
+pub(super) fn put(s: &str, start: usize, mine: &str) -> String {
     let lead = if start > 0 && hangul(before(s, start, ' ')) { " " } else { "" };
     format!("{lead}{}", guard(mine))
 }
@@ -392,15 +392,7 @@ fn ko_date_dots(t: String, c: &mut Ctx) -> String {
 }
 
 fn ko_score(t: String, c: &mut Ctx) -> String {
-    let t = c.sub(&rx(r"(?<![\d:.])(\d{1,3}):(\d{1,3})(?![\d:]|\.\d)"), &t, |m| {
-        let (a, b) = (g(m, 1), g(m, 2));
-        let clock = b.chars().count() == 2 && py_int(a) <= 23 && py_int(b) <= 59;
-        let (s, e) = span(m);
-        if clock && !matches_at_start(SCORE_CUE, &t[e..]) {
-            return None;
-        }
-        Some(put(&t, s, &format!("{} 대 {}", sino(a), sino(b))))
-    });
+    let t = super::ratio::pairs(t, c, SCORE_CUE);
     c.sub(&rx(r"(?<![\d.:/-])(\d{1,3})-(\d{1,3})(?![\d:/-]|\.\d)"), &t, |m| {
         let (s, e) = span(m);
         if !matches_at_start(SCORE_CUE, &t[e..]) {

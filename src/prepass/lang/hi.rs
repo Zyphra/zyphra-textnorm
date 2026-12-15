@@ -374,7 +374,8 @@ pub(super) fn score(t: String, c: &mut Ctx, lang: &str, w: &str, links: &[&str],
     let cue = if cues.is_empty() { ["(?!", w, ")"].concat() } else { [r"\s(?:", &alt(cues), ")"].concat() };
     let pat =
         [NOT_NUM_BEFORE, r"(\d{1,2})[-:](\d{1,2})", NOT_NUM_AFTER, r"(?=\s(?:", &alt(links), ")", &cue, ")"].concat();
-    c.sub(&rx(&pat), &t, |m| Some(format!("\u{e000}{}-{}\u{e001}", words(g(m, 1), lang), words(g(m, 2), lang))))
+    let t = c.sub(&rx(&pat), &t, |m| Some(format!("\u{e000}{}-{}\u{e001}", words(g(m, 1), lang), words(g(m, 2), lang))));
+    super::ratio::apply(t, c)
 }
 
 // --------------------------------------------------------------------------- halves before lakh / crore

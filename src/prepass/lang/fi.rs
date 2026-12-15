@@ -114,7 +114,7 @@ fn card_below_1000(n: u128, case: &str) -> String {
 }
 
 /// A cardinal 1 – 999 999 999 in a case: cardinal(23, "ine") == "kahdessakymmenessäkolmessa".
-fn cardinal(n: u128, case: &str) -> String {
+pub(super) fn cardinal(n: u128, case: &str) -> String {
     let mut parts = Vec::new();
     let (mil, rest) = (n / 1_000_000, n % 1_000_000);
     let (th, below) = (rest / 1000, rest % 1000);

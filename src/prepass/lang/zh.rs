@@ -464,14 +464,7 @@ fn zh_cents(t: String, c: &mut Ctx) -> String {
 }
 
 fn zh_score(t: String, c: &mut Ctx) -> String {
-    let t = c.sub(&rx(r"(?<![\d:.])(\d{1,3})[:：](\d{1,3})(?![\d:]|\.\d)"), &t, |m| {
-        let (a, b) = (g(m, 1), g(m, 2));
-        let clock = b.chars().count() == 2 && py_int(a) <= 23 && py_int(b) <= 59;
-        if clock && !matches_at_start(SCORE_CUE, &t[end(m)..]) {
-            return None;
-        }
-        Some(format!("{a}比{b}"))
-    });
+    let t = super::ratio::pairs(t, c, SCORE_CUE);
     c.sub(&rx(r"(?<![\d.:/-])(\d{1,3})-(\d{1,3})(?![\d:/-]|\.\d)"), &t, |m| {
         if matches_at_start(SCORE_CUE, &t[end(m)..]) { Some(format!("{}比{}", g(m, 1), g(m, 2))) } else { None }
     })

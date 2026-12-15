@@ -20,6 +20,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("ar.money", ar_money),
     ("ar.per", ar_per),
     ("ar.proclitic", ar_proclitic),
+    ("ar.ratio", super::ratio::apply),
     ("ar.time", ar_time),
     ("ar.date", ar_date),
     ("ar.al-number", ar_al_number),
@@ -76,6 +77,12 @@ fn sub_all(pat: &str, s: &str, template: &str) -> String {
 }
 
 // ------------------------------------------------------------------------------------------------- number words
+
+/// Bare numbers in labels, ratios and dotted codes. Restore the hamza only in generated words, not in user text.
+pub(super) fn cardinal(digits: &str) -> String {
+    let w = words(digits, "ar");
+    if w.contains("احد عشر") { w.replace("احد عشر", "أحد عشر") } else { w }
+}
 
 /// The grammar's masculine unit words (3–10 with ة, used before masculine nouns) -> the feminine-noun forms.
 const UNIT_F: &[(&str, &str)] = &[
@@ -151,7 +158,7 @@ fn feminine(s: &str) -> String {
 }
 
 /// Nominative number words -> the oblique forms speakers use after a preposition and in dates.
-fn oblique(s: &str) -> String {
+pub(super) fn oblique(s: &str) -> String {
     let s = sub_all(r"(?<!\w)(و?(?:ال)?)(عشر|ثلاث|أربع|خمس|ست|سبع|ثمان|تسع)ون(?!\w)", s, r"\1\2ين");
     let s = sub_all(r"(?<!\w)(و?(?:ال)?)(ألف|مئت|اثنت|اثن|مليون|مليار)ان(?!\w)", &s, r"\1\2ين");
     sub_all(r"(?<!\w)(و?(?:ال)?)(اثنت|اثن)ا(?= عشر)", &s, r"\1\2ي")

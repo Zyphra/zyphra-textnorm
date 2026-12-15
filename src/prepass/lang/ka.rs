@@ -49,7 +49,7 @@ fn dative_word(w: &str) -> bool {
 }
 
 /// The attributive form: the final -ი dropped (ხუთი → ხუთ, ასი → ას); vowel-final numbers (რვა, ცხრა) unchanged.
-fn trunc(s: &str) -> &str {
+pub(super) fn trunc(s: &str) -> &str {
     s.strip_suffix('ი').unwrap_or(s)
 }
 

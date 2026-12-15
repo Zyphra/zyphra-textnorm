@@ -88,7 +88,7 @@ fn harmonize(stem: &str, suffix: &str) -> String {
 }
 
 /// The spoken words with `suffix` glued to the last one, harmonized; dört and çeyrek soften before a vowel.
-fn attach(spoken: &str, suffix: &str) -> String {
+pub(super) fn attach(spoken: &str, suffix: &str) -> String {
     let (head, last) = spoken.rsplit_once(' ').unwrap_or(("", spoken));
     let h = harmonize(last, suffix);
     let mut last = last;

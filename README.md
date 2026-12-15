@@ -60,7 +60,8 @@ rewrites the text before the grammars run, for what a speech model is actually g
 entities, emoji (named in the text's language from CLDR 46: “grinning face emoji”, “emoji cara sonriendo”), ohm units
 in every language, look-alike characters, and readings the grammars get wrong in every language: number agreement
 (gender, case, Korean native counters, Hebrew/Arabic reverse agreement), money, dates, times, years, ranges, units,
-abbreviations, email addresses, phone numbers, suffixes glued to numbers, and English units, ranges, versions,
+abbreviations, email addresses, phone numbers, ratios, hyphenated numeric labels, mixed-script acronyms,
+suffixes glued to numbers, and English units, ranges, versions,
 powers, decades, and equations (2 - 7 = -5 → es “dos menos siete es igual a menos cinco”). Turned off
 (`Normalizer::with_prepass(false)`, `Normalizer(prepass=False)`, `zyphra_textnorm_new_parity`), every output is the
 parity output, as in 0.2.0. The pre-pass is the `prepass` cargo feature, in the default features; a build without it
@@ -77,9 +78,10 @@ zyphra_textnorm.prepass("#VoiceAI rocks", "en")   # the pre-pass alone, with the
 ```
 
 The rules were prototyped in Python and reviewed against the golden files and NeMo's own tests; each is narrow on
-purpose (configured markup tags and verbatim spans are never touched). The 61 markup, character and English rules are
-in `src/prepass/` (in the order of `prepass::ORDER`); 410 per-language rules and 6 shared ones are in
-`src/prepass/lang/` (`<lang>.rs`, `shared.rs`), each a port of its prototype module, checked against the prototype's
+purpose (configured markup tags and verbatim spans are never touched). For example, `3:2` is a ratio, `3:02` is a
+clock time, and `16:10` is a ratio in “aspect ratio 16:10”. The 61 markup, character and English rules are
+in `src/prepass/` (in the order of `prepass::ORDER`); per-language and shared rules are in
+`src/prepass/lang/` (`<lang>.rs`, `shared.rs`, `ratio.rs`). The original rules are checked against the prototype's
 output by `tests/prepass/lang/<lang>.jsonl.zst`. `tests/prepass.rs` pins every golden row the pre-pass changes
 (`tests/prepass/golden.jsonl.zst`, with whether its output was reviewed) and checks that it changes no other row. The
 feature adds the crate's only dependencies, `fancy-regex` and `regex`.

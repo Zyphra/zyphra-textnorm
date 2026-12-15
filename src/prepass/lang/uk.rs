@@ -42,7 +42,7 @@ pub(super) const RULES: &[LangRule] = &[
 // ------------------------------------------------------------------------------------------------- morphology
 // cases: 0 nom, 1 gen, 2 dat, 3 acc, 4 ins, 5 loc (acc of a number = nom: inanimate)
 const NOM: usize = 0;
-const GEN: usize = 1;
+pub(super) const GEN: usize = 1;
 const DAT: usize = 2;
 const ACC: usize = 3;
 const INS: usize = 4;
@@ -119,7 +119,7 @@ fn noun_form(name: &str, n: u64, case: usize) -> &'static str {
 }
 
 /// The cardinal `n` in `case`; a leading 1 000 is said тисяча (not одна тисяча).
-fn card(n: u64, case: usize, gender: &str) -> String {
+pub(super) fn card(n: u64, case: usize, gender: &str) -> String {
     if n == 0 {
         return ZERO[case].to_string();
     }

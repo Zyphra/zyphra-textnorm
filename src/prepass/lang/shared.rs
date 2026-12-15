@@ -16,12 +16,19 @@ pub(in crate::prepass) const EARLY: &[LangRule] = &[
     ("all.fraction-char", all_fraction_char),
 ];
 /// Run right after `ch.midbullet` and before the language's own rules.
-pub(in crate::prepass) const PRE_LANG: &[LangRule] = &[("all.unit-normalize", all_unit_normalize)];
-/// Run after the language's own rules.
-pub(in crate::prepass) const LATE: &[LangRule] =
-    &[("all.dotted-code", all_dotted_code), ("all.leading-zero", all_leading_zero)];
+pub(in crate::prepass) const PRE_LANG: &[LangRule] = &[
+    ("all.unit-normalize", all_unit_normalize),
+    ("all.acronym-boundary", acronym_boundary),
+    ("all.ratio", super::ratio::early),
+];
+/// Give locale-specific readings (ordinals, model names, decades, ranges) precedence over numeric labels.
+pub(in crate::prepass) const LATE: &[LangRule] = &[
+    ("all.hyphen-number", hyphen_number),
+    ("all.dotted-code", all_dotted_code),
+    ("all.leading-zero", all_leading_zero),
+];
 
-fn verbatim(s: &str) -> String {
+pub(super) fn verbatim(s: &str) -> String {
     format!("\u{e000}{s}\u{e001}")
 }
 
@@ -62,6 +69,81 @@ fn code_digits(s: &str, lang: &str) -> String {
         })
         .collect::<Vec<_>>()
         .join(sep)
+}
+
+/// A whole numeric component, rather than a count modifying the word after it.
+pub(super) fn code_number(s: &str, lang: &str) -> String {
+    let ascii;
+    let s = if s.is_ascii() {
+        s
+    } else {
+        ascii = super::super::py_int_str(s);
+        &ascii
+    };
+    if s.len() > 1 && s.starts_with('0') {
+        return code_digits(s, lang);
+    }
+    // Standalone one, not the attributive form. Other CODE_DIGIT entries are for digit strings
+    // only (e.g. telephone numbers in Tagalog use English digits, ordinary numbers do not).
+    if s == "1" && matches!(lang, "es" | "da") {
+        return code_digits(s, lang);
+    }
+    if lang == "ar" { super::ar::cardinal(s) } else { words(s, lang) }
+}
+
+/// Space a Latin acronym after a bound prefix or a word in a space-delimited, non-Latin script.
+/// Never split a Latin brand, a Roman numeral with a localized suffix, or an unsegmented CJK sentence.
+fn acronym_boundary(t: String, c: &mut Ctx) -> String {
+    if !t.as_bytes().windows(2).any(|w| w[0].is_ascii_uppercase() && w[1].is_ascii_uppercase()) {
+        return t;
+    }
+    let pat = concat!(
+        r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w\p{M}@./#:\-])",
+        r"([وف][بلك]?|[بلك]|[ובכלמשה]{1,3}|",
+        r"(?=\p{L})[\p{Cyrillic}\p{Greek}\p{Georgian}\p{Devanagari}\p{Bengali}\p{Gujarati}\p{Gurmukhi}",
+        r"\p{Oriya}\p{Tamil}\p{Telugu}\p{Kannada}\p{Malayalam}\p{M}]+)",
+        r"ـ*([A-Z]{2,})(?![\w\p{M}@/]|[.-]\w)"
+    );
+    c.sub(&rx(pat), &t, |m| Some(format!("{} {}", m.get(1)?.as_str(), g(m, 2))))
+}
+
+/// Rescue a word-number label only if the grammar drops the boundary and leaves digits or reads a minus.
+/// In particular, leave native dates, ordinals, signed offsets and multi-part identifiers alone.
+fn hyphen_number(t: String, c: &mut Ctx) -> String {
+    if !t.contains('-') {
+        return t;
+    }
+    let lang = c.lang().to_string();
+    let pat = concat!(
+        r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w\p{M}@./#:+\-])",
+        r"(\p{L}[\p{L}\p{M}]+)-(\d+)(?![\w\p{M}@/%\-]|[.:]\w|,\d)"
+    );
+    c.sub(&rx(pat), &t, |m| {
+        let label = m.get(1)?.as_str();
+        let digits = g(m, 2);
+        if label.eq_ignore_ascii_case("utc") || label.eq_ignore_ascii_case("gmt") {
+            return None;
+        }
+        // In unsegmented writing a minus can immediately follow a sentence fragment.
+        if GLUED.contains(&lang.as_str()) && !label.is_ascii() {
+            return None;
+        }
+        let whole = m.get(0)?;
+        if t[whole.end()..].trim_start().starts_with(label) && search(r"\d[ \x{A0}]$", chars_before(&t, whole.start(), 2)) {
+            return None; // a repeated-unit range, e.g. 5 kg-10 kg
+        }
+        if lang != "ar" {
+            let native = words(whole.as_str(), &lang);
+            let dash = e_words(&lang)[3];
+            if !native.chars().any(crate::text::is_py_digit) && !native.split_whitespace().any(|w| w == dash) {
+                let signed = words(&whole.as_str()[label.len()..], &lang);
+                if !native.ends_with(&signed) || signed == words(digits, &lang) {
+                    return None;
+                }
+            }
+        }
+        Some(format!("{label} {}", verbatim(&code_number(digits, &lang))))
+    })
 }
 
 /// The letters and digits of `s`.
@@ -2744,7 +2826,7 @@ fn all_dotted_code(t: String, c: &mut Ctx) -> String {
     let dot = if lang == "en" { "point" } else { e_words(&lang)[1] };
     c.sub(
         &rx(
-            r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,\-−+])([vV])?([0-9]+(?:\.[0-9]+)+)([A-Za-z]{1,4})(?:(-)(?=[A-Za-zÀ-ÖØ-öø-ÿ]{3,})|(?![\w./$€£¥]))",
+            r"\x{E000}[^\x{E001}]*\x{E001}|(?<![\w.,\-−+])([vV])?([0-9]+(?:\.[0-9]+)+)([A-Za-z]{1,4})(?:(-)(?=[A-Za-zÀ-ÖØ-öø-ÿ]{3,})|(?![\w/$€£¥]|\.\w))",
         ),
         &t,
         |m| {
@@ -2784,13 +2866,7 @@ fn all_dotted_code(t: String, c: &mut Ctx) -> String {
 
             let num_spoken = segs
                 .iter()
-                .map(|seg| {
-                    if seg.starts_with('0') && seg.len() > 1 {
-                        code_digits(seg, &lang)
-                    } else {
-                        words(seg, &lang)
-                    }
-                })
+                .map(|seg| code_number(seg, &lang))
                 .collect::<Vec<_>>()
                 .join(&format!(" {dot} "));
 

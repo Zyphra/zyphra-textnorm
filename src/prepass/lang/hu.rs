@@ -137,7 +137,7 @@ const HARMONIC: &[[&str; 3]] = &[
 ];
 
 /// The suffix in the vowel harmony of the number word it goes on: 5-ra → re (ötre), 3-szer → szor (háromszor).
-fn harmonize<'a>(suf: &'a str, r: &str) -> &'a str {
+pub(super) fn harmonize<'a>(suf: &'a str, r: &str) -> &'a str {
     let Some((e, h)) = ELEMENTS.iter().find(|(e, _)| r.ends_with(e)) else { return suf };
     let i = match h {
         'B' => 0,

@@ -156,7 +156,7 @@ fn rule(id: &str) -> (Langs, RuleFn) {
         "en.list" => (En, en_list),
         "en.version" => (En, en_version),
         "en.range" => (En, en_range),
-        "en.ratio" => (En, en_ratio),
+        "en.ratio" => (En, lang::ratio::apply),
         "en.feet" => (En, en_feet),
         "en.units" => (En, en_units),
         "en.compound-number" => (En, en_compound_number),

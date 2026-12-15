@@ -246,7 +246,7 @@ fn join(w: &str, tail: &str) -> Option<String> {
 }
 
 /// The grammar's reading of a number with the suffix fused onto its last word and the sandhi applied.
-fn inflect(spoken: &str, tail: &str) -> Option<String> {
+pub(super) fn inflect(spoken: &str, tail: &str) -> Option<String> {
     let mut ws: Vec<String> = spoken.split_whitespace().map(str::to_string).collect();
     let n = ws.len();
     let last = ws[n - 1].clone();

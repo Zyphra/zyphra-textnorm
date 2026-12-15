@@ -138,6 +138,114 @@ fn on_by_default() {
 }
 
 #[test]
+fn multilingual_numeric_boundaries() {
+    let tn = Normalizer::new();
+    for lang in zyphra_textnorm::LANGUAGES {
+        if !zyphra_textnorm::supported(lang) {
+            continue;
+        }
+        let ratio = match lang {
+            "en" => "three to two",
+            "de" => "drei zu zwei",
+            "es" => "tres a dos",
+            "fr" => "trois pour deux",
+            "it" => "tre a due",
+            "pt" => "três para dois",
+            "ja" => "三対二",
+            "zh" => "三比二",
+            "ko" => "삼 대 이",
+            "nl" => "drie op twee",
+            "pl" => "trzy do dwóch",
+            "tr" => "üçe iki",
+            "uk" => "три до двох",
+            "cs" => "tři ku dvěma",
+            "da" => "tre til to",
+            "fi" => "kolme suhde kahteen",
+            "el" => "τρία προς δύο",
+            "nb" => "tre til to",
+            "ro" => "trei la doi",
+            "sk" => "tri ku dvom",
+            "bg" => "три към две",
+            "he" => "שלוש לשתיים",
+            "th" => "สามต่อสอง",
+            "tl" => "tatlo laban sa dalawa",
+            "ms" => "tiga nisbah dua",
+            "ka" => "სამი შეფარდებული ორთან",
+            "ta" => "மூன்றுக்கு இரண்டு",
+            "gu" => "ત્રણ ગુણોત્તર બે",
+            "kn" => "ಮೂರು ಅನುಪಾತ ಎರಡು",
+            "ml" => "മൂന്നേ രണ്ട്",
+            "pa" => "ਤਿੰਨ ਅਨੁਪਾਤ ਦੋ",
+            "or" => "ତିନି ଅନୁପାତ ଦୁଇ",
+            "ru" => "три к двум",
+            "sv" => "tre till två",
+            "hu" => "három a kettőhöz",
+            "ar" => "ثلاثة إلى اثنين",
+            "vi" => "ba trên hai",
+            "id" => "tiga banding dua",
+            "hi" => "तीन अनुपात दो",
+            "bn" => "তিন অনুপাত দুই",
+            "te" => "మూడు నిష్పత్తి రెండు",
+            "mr" => "तीन प्रमाण दोन",
+            "ur" => "تین نسبت دو",
+            _ => panic!("missing ratio reading for {lang}"),
+        };
+        assert_eq!(tn.normalize("3:2", lang), ratio, "{lang}");
+        for text in ["16:9", "COVID-19", "802.11a."] {
+            let spoken = tn.normalize(text, lang);
+            assert!(!spoken.contains([':', '：']) && !spoken.chars().any(char::is_numeric), "{lang}: {text} → {spoken}");
+            assert!(!spoken.trim().is_empty(), "{lang}: {text} dropped");
+        }
+        let marked = "\u{e000}3:2 COVID-19 לNASA لNPWS 802.11a\u{e001}";
+        assert_eq!(tn.normalize(marked, lang), marked, "{lang}");
+    }
+}
+
+#[test]
+fn ambiguous_numeric_boundaries() {
+    let tn = Normalizer::new();
+    for (lang, text, expected) in [
+        ("en", "Aspect ratio 16:10 at 10:30.", "Aspect ratio sixteen to ten at ten thirty."),
+        ("ar", "النسبة ١٦:١٠", "النسبة ستة عشر إلى عشرة"),
+        ("de", "Seitenverhältnis 16:10", "Seitenverhältnis sechzehn zu zehn"),
+        ("zh", "比例16:10", "比例十六比十"),
+        ("ja", "画面比16:10", "画面比十六対十"),
+        ("ko", "비율 16:10", "비율 십육 대 십"),
+        ("hi", "अनुपात ३:२", "अनुपात तीन अनुपात दो"),
+        ("ar", "الساعة ٣:٠٢", "الساعة الثالثة ودقيقتان"),
+        ("ar", "الساعة 10:30 والنسبة 3:2", "الساعة العاشرة والنصف والنسبة ثلاثة إلى اثنين"),
+        ("ja", "ratio 16:10", "ratio 十六対十"),
+        ("nb", "COVID-19", "COVID nitten"),
+        ("he", "המאה ה-XXI", "המאה העשרים ואחת"),
+        ("ar", "إصدار‑١١", "إصدار أحد عشر"),
+        ("ar", "وتحديداً 802.11a.", "وتحديداً ثمان مئة واثنان نقطة أحد عشر إيه."),
+    ] {
+        assert_eq!(tn.normalize(text, lang), expected, "{lang}: {text}");
+    }
+
+    let pre = |text, lang| zyphra_textnorm::prepass::apply(text, lang, &[] as &[&str]).0;
+    for (lang, text, expected) in [
+        ("he", "בNASA וBBC", "ב NASA ו BBC"),
+        ("ar", "لNPWS وNASA", "ل NPWS و NASA"),
+        ("bg", "вBBC", "в BBC"),
+        ("hi", "औरNASA", "और NASA"),
+    ] {
+        assert_eq!(pre(text, lang), expected, "{lang}: {text}");
+    }
+    for (lang, text) in [
+        ("en", "John 3:16 and Psalm 23:4"),
+        ("en", "12:34:56 192.168.1.1:80 1:2:3 3:2.5 v3:2"),
+        ("ar", "كوفيد-19a -19 ١٩-٢٠ 3:02:05"),
+        ("ar", "وOpenAI قبلNPWS"),
+        ("he", "לOpenAI"),
+        ("de", "AB-123-CD UTC-3"),
+        ("en", "Jan-15 I-95"),
+    ] {
+        assert_eq!(pre(text, lang), text, "{lang}: {text}");
+    }
+}
+
+#[test]
 fn hits_name_the_rules() {
     let (out, hits) = zyphra_textnorm::prepass::apply("Loving it #blessed 😀", "en", &[] as &[&str]);
     assert_eq!(out, "Loving it blessed grinning face emoji");
