@@ -23,6 +23,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("hu.units", hu_units),
     ("hu.two", hu_two),
     ("hu.decimal-two", hu_decimal_two),
+    ("hu.roman", hu_roman),
     ("hu.stb", hu_stb),
 ];
 
@@ -316,6 +317,47 @@ fn hu_range(t: String, c: &mut Ctx) -> String {
         let r = words(&format!("{a}-{b}"), "hu");
         let new = fix_inner(&r);
         if new == r { None } else { Some(format!("{new}{sep}{}", tok.unwrap_or(""))) }
+    })
+}
+
+fn hu_roman(t: String, c: &mut Ctx) -> String {
+    // 1. Coordinated Roman ordinals: e.g. "mind az I., mind a II. világháború",
+    //    "az I. és a II. világháborúban", "az I., a II. és a III. kerület", "a XIX. és a XX. században".
+    //    The hu grammar only expands a Roman ordinal when a keyword immediately follows it, leaving earlier
+    //    coordinated ordinals unexpanded.
+    let coord = format!(
+        r"(?<![\w.])([IVXL]+)\.(?=(?:,{SP}+(?:mind{SP}+)?|{SP}+(?:és|vagy|meg|illetve|ill\.){SP}+)(?:(?:a|az){SP}+)?[IVXL]+\.(?![\w]))"
+    );
+    let t = c.sub(&rx(&coord), &t, |m| {
+        let n = super::ko::roman_value(g(m, 1));
+        if !(1..=50).contains(&n) {
+            return None;
+        }
+        let start = m.get(0).expect("group 0").start();
+        if super::super::search(&format!(r"\b[A-ZÁÉÍÓÖŐÚÜŰ]\.{SP}+$"), &t[..start]) {
+            return None; // personal initials like "K. I. és ..."
+        }
+        Some(words(&format!("{n}."), "hu"))
+    });
+    // 2. Unambiguous Hungarian definite article "az" + "I." (always "első", since Hungarian has no pronoun "I"
+    //    and "az" selects vowel-initial words), when not followed by a date day digit ("I. 1.") or another
+    //    single-letter initial ("I. B."), and when the grammar itself would leave "I." unexpanded.
+    let az_i = format!(r"(?i:\baz)({SP}+)I\.(?![\w])(?!{SP}*\d)(?!{SP}+[A-ZÁÉÍÓÖŐÚÜŰ]\.)");
+    c.sub(&rx(&az_i), &t, |m| {
+        let m0 = m.get(0).expect("group 0");
+        let rest = &t[m0.end()..];
+        let article = &m0.as_str()[..2];
+        let sp = g(m, 1);
+        if matches_at_start(r"[,;)\]]", rest) {
+            return Some(format!("{article}{sp}első"));
+        }
+        if let Ok(Some(nm)) = rx(&format!(r"^{SP}+([a-záéíóöőúüű]+)")).captures(rest) {
+            let next_word = g(&nm, 1);
+            if words(&format!("I. {next_word}"), "hu").starts_with("I.") {
+                return Some(format!("{article}{sp}első"));
+            }
+        }
+        None
     })
 }
 

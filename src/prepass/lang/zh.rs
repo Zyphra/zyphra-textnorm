@@ -32,6 +32,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("zh.cents", zh_cents),
     ("zh.score", zh_score),
     ("zh.range", zh_range),
+    ("zh.year", zh_year),
     ("zh.minus-temp", zh_minus_temp),
     ("zh.units", zh_units),
     ("zh.hours", zh_hours),
@@ -481,18 +482,62 @@ fn zh_range(t: String, c: &mut Ctx) -> String {
         if sep == "-" && (num(a) >= num(b) || (a.starts_with('0') && a != "0")) {
             return None;
         }
-        let rest = &t[end(m)..];
-        let a = if a.chars().count() == 4
-            && b.chars().count() == 4
-            && !a.contains('.')
-            && !b.contains('.')
-            && rest.starts_with('年')
+        let m0 = m.get(0).expect("group 0");
+        let head = &t[..m0.start()];
+        let rest = &t[m0.end()..];
+        let both_4d =
+            pa.is_empty() && pb.is_empty() && a.len() == 4 && b.len() == 4 && !a.contains('.') && !b.contains('.');
+        if both_4d && matches_at_start(r"[ \t\x{A0}]*年", rest) {
+            return Some(format!("{}到{b}", digit_words(a, "zh", "")));
+        }
+        if both_4d
+            && (1000..=2099).contains(&py_int(a))
+            && (1000..=2099).contains(&py_int(b))
+            && py_int(a) < py_int(b)
+            && search(r"[(（][ \t\x{A0}]*$", head)
+            && matches_at_start(r"[ \t\x{A0}]*[)）]", rest)
         {
-            digit_words(a, "zh", "")
-        } else {
-            a.to_string()
-        };
+            return Some(format!("{}到{}", digit_words(a, "zh", ""), digit_words(b, "zh", "")));
+        }
         Some(format!("{a}{}到{b}{pb}", if pa.is_empty() { pb } else { pa }))
+    })
+}
+
+/// Collapse ASCII spaces inside Chinese calendar years/dates (e.g. `1444 年`, `2008 年 11 月 26 日`, `公元前 221 年`)
+/// so the zh date tagger reads the year digit-by-digit (`一四四四年`, `二零零八年`) instead of as a cardinal.
+fn zh_year(t: String, c: &mut Ctx) -> String {
+    let t = c.sub(&rx(r"(公元前?|西元前?|纪元前?)[ \t\x{A0}]*(\d{2,4})[ \t\x{A0}]*年"), &t, |m| {
+        let full = m.get(0).expect("group 0").as_str();
+        if !full.chars().any(|ch| matches!(ch, ' ' | '\t' | '\u{a0}')) {
+            return None;
+        }
+        Some(format!("{}{}年", g(m, 1), g(m, 2)))
+    });
+    let t = c.sub(
+        &rx(r"(?<![\d.,:/-])(1\d{3}|20\d{2})([ \t\x{A0}]*)年[ \t\x{A0}]*(0?[1-9]|1[0-2])([ \t\x{A0}]*)月(?:[ \t\x{A0}]*(0?[1-9]|[12]\d|3[01])([ \t\x{A0}]*)日)?"),
+        &t,
+        |m| {
+            if g(m, 2).is_empty() && g(m, 4).is_empty() && g(m, 6).is_empty() {
+                return None;
+            }
+            let d = g(m, 5);
+            if d.is_empty() {
+                Some(format!("{}年{}月", g(m, 1), g(m, 3)))
+            } else {
+                Some(format!("{}年{}月{d}日", g(m, 1), g(m, 3)))
+            }
+        },
+    );
+    c.sub(&rx(r"(?<![\d.,:/-])(1\d{3}|20\d{2})[ \t\x{A0}]+年"), &t, |m| {
+        let y_str = g(m, 1);
+        let y = py_int(y_str);
+        let rest = &t[end(m)..];
+        if y.is_multiple_of(1000)
+            && matches_at_start(r"(?:前|来|间|多|余|左右|以上|以下|历史|文化|时间|之久|以后|之后|以前|之前)", rest)
+        {
+            return None;
+        }
+        Some(format!("{y_str}年"))
     })
 }
 

@@ -1083,38 +1083,66 @@ fn century(base: &str) -> [&'static str; 6] {
 }
 
 fn uk_roman(t: String, c: &mut Ctx) -> String {
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let chain_rx = format!(r"({rom}(?:(?:\s*(?:і|й|та|або|до)\s*|\s*,\s*|\s*[–-]\s*){rom})*)");
     let pat = format!(
-        r"{SKIP}(?:{}{SP}+)?(?<![\w\-.])([IVXLC]+){SP}?(столітті|століттям|століття|сторіччі|сторіччям|сторіччя|ст\.)(?![\w])",
+        r"{SKIP}(?:{}{SP}+)?(?<![\w\-.]){chain_rx}{SP}?(столітті|століттям|століттями|століттях|століть|століття|сторіччі|сторіччям|сторіччями|сторіччях|сторіч|сторіччя|ст\.|[Сс]вітова{SP}+війна|[Сс]вітової{SP}+війни|[Сс]вітовій{SP}+війні|[Сс]вітову{SP}+війну|[Сс]вітовою{SP}+війною|[Сс]вітових{SP}+війн|[Сс]вітових{SP}+війнах|[Сс]вітовими{SP}+війнами)(?![\w])",
         *YEAR_PREP_RX
     );
     c.sub(&rx(&pat), &t, |m| {
         if skipped(m) {
             return None;
         }
-        let (prep, num, word) = (g(m, 1), g(m, 2), g(m, 3));
-        let n = roman_value(num);
-        if n == 0 {
-            return None;
-        }
+        let (prep, chain, word) = (g(m, 1), g(m, 2), g(m, 3));
+        let roms = rx(r"[IVX]+");
+        let count = roms.find_iter(chain).count();
         let p = prep.to_lowercase();
-        let (case, base) = if word == "столітті" || word == "сторіччі" {
-            (LOC, if word == "столітті" { "століття" } else { "сторіччя" })
-        } else if word == "століттям" || word == "сторіччям" {
-            (INS, if word == "століттям" { "століття" } else { "сторіччя" })
+        let wl = word.to_lowercase();
+        let (gender, case, word_out): (&str, usize, String) = if wl.starts_with("світов") {
+            let c = if wl.ends_with("війна") {
+                NOM
+            } else if wl.ends_with("війни") || wl.ends_with("війн") {
+                GEN
+            } else if wl.ends_with("війні") || wl.ends_with("війнах") {
+                LOC
+            } else if wl.ends_with("війну") {
+                ACC
+            } else {
+                INS
+            };
+            ("f", c, word.to_string())
+        } else if matches!(wl.as_str(), "столітті" | "сторіччі" | "століттях" | "сторіччях") {
+            ("n", LOC, word.to_string())
+        } else if matches!(wl.as_str(), "століттям" | "сторіччям" | "століттями" | "сторіччями") {
+            ("n", INS, word.to_string())
+        } else if matches!(wl.as_str(), "століть" | "сторіч") {
+            ("n", GEN, word.to_string())
         } else {
             let base = if word == "сторіччя" { "сторіччя" } else { "століття" };
             let mut case = if p.is_empty() { NOM } else { lookup(YEAR_PREP, &p).unwrap_or(GEN) };
             if word != "ст." && case != GEN && case != NOM {
                 case = NOM;
             }
-            (case, base)
+            ("n", case, format!("{}{}", century(base)[case], drop_dot(word, &t[end(m)..])))
         };
-        let out = format!(
-            "{}{}",
-            lead(prep, &format!("{} {}", ordinal(n, case, "n"), century(base)[case])),
-            drop_dot(word, &t[end(m)..])
-        );
-        if words(&m[0], "uk").trim_end_matches('.') == out.trim_end_matches('.') { None } else { Some(out) }
+        let mut ok = true;
+        let spoken = super::super::sub_plain(&roms, chain, |r| {
+            let n = roman_value(g(r, 0));
+            if !(1..=39).contains(&n) {
+                ok = false;
+                return None;
+            }
+            Some(ordinal(n, case, gender))
+        });
+        if !ok {
+            return None;
+        }
+        let out = lead(prep, &format!("{spoken} {word_out}"));
+        if count == 1 && words(&m[0], "uk").trim_end_matches('.') == out.trim_end_matches('.') {
+            None
+        } else {
+            Some(out)
+        }
     })
 }
 

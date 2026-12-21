@@ -317,6 +317,36 @@ static SV_CUES: YearCues = YearCues {
     to_word: "till",
 };
 
+const SV_MONTH_ABBR: [(&str, &str); 13] = [
+    ("jan", "januari"),
+    ("febr", "februari"),
+    ("feb", "februari"),
+    ("mar", "mars"),
+    ("apr", "april"),
+    ("jun", "juni"),
+    ("jul", "juli"),
+    ("aug", "augusti"),
+    ("sept", "september"),
+    ("sep", "september"),
+    ("okt", "oktober"),
+    ("nov", "november"),
+    ("dec", "december"),
+];
+
+fn sv_expand_month(raw: &str) -> Option<String> {
+    let low = raw.trim_end_matches('.').to_lowercase();
+    let full = SV_MONTH_ABBR.iter().find(|(k, _)| *k == low).map(|(_, v)| *v)?;
+    if raw.chars().next().is_some_and(char::is_uppercase) {
+        let mut it = full.chars();
+        Some(match it.next() {
+            Some(f) => f.to_uppercase().collect::<String>() + it.as_str(),
+            None => String::new(),
+        })
+    } else {
+        Some(full.to_string())
+    }
+}
+
 fn sv_era_year(t: String, c: &mut Ctx) -> String {
     // Part A: Years with era suffix (e.g. 1000 f.Kr., 1100 f.Kr., 550 f.Kr., 2000 e.Kr., 1000 f.v.t.)
     let t = c.sub(
@@ -350,17 +380,35 @@ fn sv_era_year(t: String, c: &mut Ctx) -> String {
     let t = c.sub(&rx(r"(?<![\w.,])(1000|2000)'?s\b"), &t, |m| {
         Some(if g(m, 1) == "1000" { "tusentalet" } else { "tvåtusentalet" }.to_string())
     });
-    // Part C: Month + Year where sv/date.rs format_year produces tiohundra/tjugohundra
-    let months = SV_MONTHS.join("|");
+    // Part C: Month + Year where sv/date.rs either produces tiohundra/tjugohundra (1000..1099, 2000..2009, >=2100)
+    // or fails verbalize_date completely for month-only dates without a day (e.g. "i augusti 2011", "i mars 2012",
+    // "aug. 2011") because date::match_date sets preserve_order: true which verbalize_date rejects when day is None.
+    let months = format!("{}|(?:febr|sept|jan|feb|mar|apr|jun|jul|aug|sep|okt|nov|dec)\\.?", SV_MONTHS.join("|"));
     let p = format!(r"(?i:\b({months})(,?\s+))(\d{{4}})(?![\w]|[.,:/]\d|[–-]\d)");
     c.sub(&rx(&p), &t, |m| {
+        let month_raw = g(m, 1);
+        let sep = g(m, 2);
         let year_str = g(m, 3);
         let y = py_int(year_str);
+        let start = m.get(0).expect("group 0").start();
+        let after_day = search(
+            r"(?i:(?:\b(?:[1-9]|[12]\d|3[01])(?:\.|:[ae])?|\b(?:första|andra|tredje|fjärde|femte|sjätte|sjunde|åttonde|nionde|tionde|elfte|tolfte|trettonde|fjortonde|femtonde|sextonde|sjuttonde|artonde|nittonde|tjugonde|tjugoförsta|tjugoandra|tjugotredje|tjugofjärde|tjugofemte|tjugosjätte|tjugosjunde|tjugoåttonde|tjugonionde|trettionde|trettioförsta))\s+$)",
+            &t[..start],
+        );
+        let expanded = sv_expand_month(month_raw);
+        let is_abbr = expanded.is_some();
         if (1000..=1099).contains(&y) || (2000..=2009).contains(&y) || y >= 2100 {
-            Some(format!("{}{}{}", g(m, 1), g(m, 2), words(year_str, "sv")))
-        } else {
-            None
+            if is_abbr && after_day {
+                return None;
+            }
+            let month_out = expanded.as_deref().unwrap_or(month_raw);
+            return Some(format!("{month_out}{sep}{}", words(year_str, "sv")));
         }
+        if (2010..=2099).contains(&y) && !after_day {
+            let month_out = expanded.as_deref().unwrap_or(month_raw);
+            return Some(format!("{month_out}{sep}{}", words(year_str, "sv")));
+        }
+        None
     })
 }
 

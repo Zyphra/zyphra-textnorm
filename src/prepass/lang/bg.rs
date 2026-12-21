@@ -16,6 +16,7 @@ use crate::text::{py_capitalize, py_strip};
 
 pub(super) const RULES: &[LangRule] = &[
     ("bg.abbrev", bg_abbrev),
+    ("bg.roman", bg_roman),
     ("bg.model-code", bg_model_code),
     ("bg.decade", bg_decade),
     ("bg.date-range", bg_date_range),
@@ -114,6 +115,50 @@ fn ordinal(n: u64, ending: &str) -> String {
     let (head, stem, last) = ordinal_stem(n);
     let word = if ending == "и" { last } else { format!("{stem}{ending}") };
     if head.is_empty() { word } else { format!("{head} {word}") }
+}
+
+/// Roman ordinals before Bulgarian world wars and coordinated centuries
+/// (`I и II световна война`, `II световна война`, `XIX и XX век`).
+fn bg_roman(t: String, c: &mut Ctx) -> String {
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let chain_rx = format!(r"({rom}(?:(?:\s*(?:и|или|до)\s*|\s*,\s*|\s*[–-]\s*){rom})*)");
+    let pat = format!(
+        r"{SKIP}(?<![\w\-.]){chain_rx}{SP}+([Сс]ветовна{SP}+война|[Сс]ветовни{SP}+войни|век(?:а|ове)?|в\.)(?![\w])"
+    );
+    c.sub(&rx(&pat), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        let (chain, noun) = (g(m, 1), g(m, 2));
+        let roms = rx(r"[IVX]+");
+        let count = roms.find_iter(chain).count();
+        let nl = noun.to_lowercase();
+        let is_war = nl.starts_with("световн");
+        if !is_war && count < 2 {
+            return None;
+        }
+        let ending = if is_war { "а" } else { "и" };
+        let mut ok = true;
+        let spoken = super::super::sub_plain(&roms, chain, |r| {
+            let n = super::ko::roman_value(g(r, 0));
+            if !(1..=39).contains(&n) {
+                ok = false;
+                return None;
+            }
+            Some(ordinal(n as u64, ending))
+        });
+        if !ok {
+            return None;
+        }
+        let noun_out = if nl == "в." {
+            let rest = &t[end(m)..];
+            let dot = if py_strip(rest).is_empty() || search(r"^[ \t]*\n|^\s+[А-ЯA-Z]", rest) { "." } else { "" };
+            format!("век{dot}")
+        } else {
+            noun.to_string()
+        };
+        Some(format!("{spoken} {noun_out}"))
+    })
 }
 
 /// Common Bulgarian function words that may appear capitalized at sentence start before a real negative number

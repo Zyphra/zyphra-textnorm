@@ -700,8 +700,24 @@ fn ko_weekday(t: String, c: &mut Ctx) -> String {
     // corrupting ubiquitous words like -(으)ㄹ 수 있다/없다, 할 일, 목, 화, 금. Keep lone weekday chars verbatim
     // unless they appear in an explicit weekday context: parenthesized `(수)`, weekday lists/ranges (`월/수/금`,
     // `월, 수, 금`, `월~금`, `월〜금`, `월·수`), or immediately following a date (`5월 3일 수`, `2024.05.03 수`).
-    c.sub(&rx(r"\x{E000}[^\x{E001}]*\x{E001}|(?<![가-힣\d])([월화수목금토일])(?![가-힣])"), &t, |m| {
-        if m.get(1).is_none() {
+    // Also guard multi-syllable Hangul words (e.g. 일반, 목화, 화목, 토목, 일월, 일반화, 반공, 일부터) whose
+    // syllables are all covered by low-cost ko taggers (date weekdays 월/화/수/목/금/토/일/공, time 반/정오/자정/
+    // 오전/오후/새벽/아침/낮/저녁/밤, punctuation 부터), which otherwise beat the word tagger (cost 100) and
+    // split or overwrite the word (일반 → 일요일 반, 목화 → 화요일).
+    let pat = concat!(
+        r"\x{E000}[^\x{E001}]*\x{E001}|",
+        r"(?<![가-힣\d])((?:[월화수목금토일공]|반[쯤경]?|정오|자정|오전|오후|새벽|아침|낮|저녁|밤|부터){2,})(?![가-힣])|",
+        r"(?<![가-힣\d])([월화수목금토일])(?![가-힣])"
+    );
+    c.sub(&rx(pat), &t, |m| {
+        if let Some(word) = m.get(1) {
+            let w = word.as_str();
+            if w.chars().any(|ch| matches!(ch, '월' | '화' | '수' | '목' | '금' | '토' | '일' | '공')) {
+                return Some(format!("\u{e000}{w}\u{e001}"));
+            }
+            return None;
+        }
+        if m.get(2).is_none() {
             return None;
         }
         let (s, e) = span(m);
@@ -714,7 +730,7 @@ fn ko_weekday(t: String, c: &mut Ctx) -> String {
         if paren || list_prev || list_next || after_date {
             return None;
         }
-        Some(format!("\u{e000}{}\u{e001}", g(m, 1)))
+        Some(format!("\u{e000}{}\u{e001}", g(m, 2)))
     })
 }
 

@@ -460,8 +460,45 @@ fn de_roman(t: String, c: &mut Ctx) -> String {
     let t = c.sub(&rx(&p1), &t, |m| de_regnal(m, &t));
     let p2 = format!(r"(?<![\w.])((?:{DE_TITLES}) )([A-ZÄÖÜ][a-zäöüß]+)(s?) ({ROMAN})(\.?)(?![\w'])");
     let t = c.sub(&rx(&p2), &t, |m| de_regnal(m, &t));
-    c.sub(&rx(&format!(r"\b({DE_CARD_CTX}) ({ROMAN})(?![\w'])")), &t, |m| {
+    let t = c.sub(&rx(&format!(r"\b({DE_CARD_CTX}) ({ROMAN})(?![\w'])")), &t, |m| {
         plausible(g(m, 2)).then(|| format!("{} {}", g(m, 1), de_num(&roman_to_int(g(m, 2)).to_string())))
+    });
+    // Dotted Roman ordinals (single or coordinated: "der I. und II. Weltkrieg", "im XIX. und XX. Jahrhundert",
+    // "II. Weltkrieg", "II. Liga").
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let nouns = r"Weltkrieg(?:s|es|e|en)?|Jahrhundert(?:s|es|e|en)?|Reich(?:s|es)?|Republik|Armee|Liga|Klasse|Division|Runde|Kammer|Instanz";
+    let p_ord = format!(
+        r"(?:(?<![\w.]){} )?(?<![\w.])({rom}\.(?:(?:, | (?:und|oder|bis|sowie) | ?[–-] ?){rom}\.)*) ({nouns})(?!\w)",
+        &*ART_RX
+    );
+    c.sub(&rx(&p_ord), &t, |m| {
+        let (art, chain, noun) = (g(m, 1), g(m, 2), g(m, 3));
+        let suf = if art.is_empty() {
+            if noun.starts_with("Jahrhundert") || noun.starts_with("Reich") {
+                "es"
+            } else if noun.starts_with("Weltkrieg") {
+                "er"
+            } else {
+                "e"
+            }
+        } else {
+            ending(art, &t[..start(m)])
+        };
+        let roms = rx(r"([IVX]+)\.");
+        let mut ok = true;
+        let out = super::super::sub_plain(&roms, chain, |r| {
+            let v = roman_to_int(g(r, 1));
+            if !(1..=39).contains(&v) {
+                ok = false;
+                return None;
+            }
+            Some(format!("{}{suf}", de_ord(v)))
+        });
+        if !ok {
+            return None;
+        }
+        let head = if art.is_empty() { String::new() } else { format!("{art} ") };
+        Some(format!("{head}{out} {noun}"))
     })
 }
 

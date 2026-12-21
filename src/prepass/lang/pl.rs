@@ -682,7 +682,7 @@ fn pl_century(t: String, c: &mut Ctx) -> String {
         r"\b((?:[Ww]e?|[Zz]e?|[Oo]d|[Dd]o|[Pp]rzed|[Pp]o|[Oo]|[Pp]rzy|[Oo]koło|[Pp]odczas|[Ss]przed) )?\b({rom}(?:\s*(?:i|do|–|-|,|lub|oraz|a)\s*{rom})*) (w\.|wieku|wiekiem|wiek)(?!\w)"
     );
     let s: &str = &t;
-    c.sub(&rx(&pat), &t, |m| {
+    let t = c.sub(&rx(&pat), &t, |m| {
         let (prep, chain, noun) = (g(m, 1), g(m, 2), g(m, 3));
         let p = py_strip(prep).to_lowercase();
         let case = if noun == "wiek" {
@@ -709,6 +709,45 @@ fn pl_century(t: String, c: &mut Ctx) -> String {
         };
         let dot = if noun == "w." { end_dot(s, end(m)) } else { "" };
         Some(format!("{prep}{out} {word}{dot}"))
+    });
+    // Coordinated and inflected Roman ordinals before wars, centuries (`stulecie`), and listed ordinal nouns
+    // (e.g. "I i II wojna światowa", "w I i II wojnie światowej", "podczas I i II wojny światowej",
+    // "XIX i XX stulecia", "I, II i III klasa").
+    let pat2 = format!(
+        r"(?<![\w.])((?:[Ww]e?|[Zz]e?|[Oo]d|[Dd]o|[Pp]rzed|[Pp]o|[Oo]|[Pp]rzy|[Nn]a|[Oo]koło|[Pp]odczas|[Ss]przed|[Dd]la|[Bb]ez) )?({rom}(?:\s*(?:i|do|–|-|,|lub|oraz|a)\s*{rom})*) ([^\W\d_]+)(?!\w)"
+    );
+    c.sub(&rx(&pat2), &t, |m| {
+        let (prep, chain, noun_raw) = (g(m, 1), g(m, 2), g(m, 3));
+        let p = py_strip(prep).to_lowercase();
+        let nl = noun_raw.to_lowercase();
+        let roms = rx(r"[IVX]+");
+        let count = roms.find_iter(chain).count();
+        let gc: Option<(&str, &str)> = match nl.as_str() {
+            "wojna" => Some(("f", "nom")),
+            "wojny" | "wojen" => Some(("f", "gen")),
+            "wojnie" | "wojnach" => Some(("f", "loc")),
+            "wojnę" => Some(("f", "acc")),
+            "wojną" | "wojnami" => Some(("f", "ins")),
+            "stulecie" => Some(("n", "nom")),
+            "stulecia" | "stuleci" => Some(("n", "gen")),
+            "stuleciu" | "stuleciach" => Some(("n", "loc")),
+            "stuleciem" => Some(("n", "ins")),
+            _ if count >= 2 => noun_form(&nl, &p),
+            _ => None,
+        };
+        let (gender, case) = gc?;
+        for r in roms.find_iter(chain) {
+            let n = roman(r.ok()?.as_str());
+            if !(1..=39).contains(&n) || ordinal(n, gender, case).is_none() {
+                return None;
+            }
+        }
+        let out = sub_plain(&roms, chain, |r| ordinal(roman(g(r, 0)), gender, case));
+        let full_out = format!("{prep}{out} {noun_raw}");
+        if count == 1 && words(&m[0], "pl") == full_out {
+            return None;
+        }
+        Some(full_out)
     })
 }
 

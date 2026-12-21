@@ -24,6 +24,7 @@ pub(super) const RULES: &[LangRule] = &[
     ("nb.units", nb_units),
     ("nb.units-more", nb_units_more),
     ("nb.abbrev", nb_abbrev),
+    ("nb.time", nb_time),
     ("nb.date", nb_date),
     ("nb.decade", nb_decade),
     ("nb.year", nb_year),
@@ -186,6 +187,61 @@ const NB_ABBREV: [(&str, &str); 7] = [
 
 fn nb_abbrev(t: String, c: &mut Ctx) -> String {
     abbrev_rule(t, c, &NB_ABBREV, &[])
+}
+
+fn nb_clock_tail(mm: &str, ss: &str) -> String {
+    let mi = py_int(mm);
+    let mut out = if mi == 0 {
+        if ss.is_empty() { String::new() } else { " null null".to_string() }
+    } else if mi < 10 {
+        format!(" null {}", words(&mi.to_string(), "nb"))
+    } else {
+        format!(" {}", words(&mi.to_string(), "nb"))
+    };
+    if !ss.is_empty() {
+        let si = py_int(ss);
+        if si < 10 {
+            out.push_str(&format!(" null {}", words(&si.to_string(), "nb")));
+        } else {
+            out.push_str(&format!(" {}", words(&si.to_string(), "nb")));
+        }
+    }
+    out
+}
+
+/// Fix Norwegian clock hour 01/1: the nb grammar reads `01:15` as `en femten` (dropping the leading `null` and
+/// using common-gender `en` instead of neuter `ett`, which ASR collapses into `15`). Read `01` as `null ett` and
+/// `1` (with `kl.`/`klokken`) as `ett`.
+fn nb_time(t: String, c: &mut Ctx) -> String {
+    let t = c.sub(
+        &rx(concat!(
+            r"(?<!\w)([Kk]l\.?|[Kk]lokken) (0?1)[:.]([0-5]\d)(?::([0-5]\d))?(?![\d:]|\.\d)",
+            r"(?:([ \t]*[-–][ \t]*)(?=\d{1,2}[:.][0-5]\d))?"
+        )),
+        &t,
+        |m| {
+            let kl = if g(m, 1) == "Klokken" { "Klokken" } else { "klokken" };
+            let h = if g(m, 2) == "01" { "null ett" } else { "ett" };
+            let sep = if g(m, 5).is_empty() { "" } else { " til " };
+            Some(format!("{kl} {h}{}{sep}", nb_clock_tail(g(m, 3), g(m, 4))))
+        },
+    );
+    let t = c.sub(&rx(r"(?<!\w)([Kk]l\.?|[Kk]lokken) (0?1)(?![\d:/-]|[.,]\d)"), &t, |m| {
+        let kl = if g(m, 1) == "Klokken" { "Klokken" } else { "klokken" };
+        let h = if g(m, 2) == "01" { "null ett" } else { "ett" };
+        Some(format!("{kl} {h}"))
+    });
+    c.sub(
+        &rx(concat!(
+            r"(?<![\w.,:/-])01:([0-5]\d)(?::([0-5]\d))?(?![\d:]|\.\d)",
+            r"(?:([ \t]*[-–][ \t]*)(?=\d{1,2}:[0-5]\d))?"
+        )),
+        &t,
+        |m| {
+            let sep = if g(m, 3).is_empty() { "" } else { " til " };
+            Some(format!("null ett{}{sep}", nb_clock_tail(g(m, 1), g(m, 2))))
+        },
+    )
 }
 
 fn nb_date(t: String, c: &mut Ctx) -> String {

@@ -606,14 +606,85 @@ fn roman(s: &str) -> u128 {
 
 fn cs_century(t: String, c: &mut Ctx) -> String {
     let s: &str = &t;
-    c.sub(&rx(r"\b(X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})\.? (století|stol\.)(?!\w)"), &t, |m| {
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let chain_rx = format!(r"({rom}\.?(?:(?:\s*(?:a|i|nebo|až|do)\s*|\s*,\s*|\s*[–-]\s*){rom}\.?)+)");
+    // Coordinated centuries: "XIX. a XX. století", "ve XIX. a XX. století", "od XIX. do XX. století".
+    let t = c.sub(
+        &rx(&format!(
+            r"(?<![\w.])((?:[Vv]e?|[Zz]e?|[Oo]d|[Dd]o|[Pp]řed|[Pp]o|[Oo]|[Pp]ři|[Kk]olem|[Bb]ěhem) )?{chain_rx} (století|stol\.)(?!\w)"
+        )),
+        &t,
+        |m| {
+            let (prep, chain, noun) = (g(m, 1), g(m, 2), g(m, 3));
+            let p = py_strip(prep).to_lowercase();
+            let case = if ["v", "ve", "o", "po", "při"].contains(&p.as_str()) {
+                "loc"
+            } else if p == "před" {
+                "ins"
+            } else if !p.is_empty() {
+                "gen"
+            } else {
+                "nom"
+            };
+            let roms = rx(r"([IVX]+)\.?");
+            let mut ok = true;
+            let out = sub_plain(&roms, chain, |r| {
+                let n = roman(g(r, 1));
+                if !(1..=21).contains(&n) {
+                    ok = false;
+                    return None;
+                }
+                ordinal(n, "n", case)
+            });
+            if !ok {
+                return None;
+            }
+            let dot = if noun == "stol." { end_dot(s, end(m)) } else { "" };
+            Some(format!("{prep}{out} století{dot}"))
+        },
+    );
+    // Single century (preserved for parity with existing `cs.century` hits).
+    let s: &str = &t;
+    let t = c.sub(&rx(r"\b(X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})\.? (století|stol\.)(?!\w)"), &t, |m| {
         let n = roman(g(m, 1));
         if !(1..=21).contains(&n) {
             return None;
         }
         let dot = if g(m, 2) == "stol." { end_dot(s, end(m)) } else { "" };
         Some(format!("{n}. století{dot}"))
-    })
+    });
+    // Single and coordinated dotted Roman ordinals before "světová válka" (all cases).
+    let war_chain = format!(r"({rom}\.(?:(?:\s*(?:a|i|nebo|až|do)\s*|\s*,\s*|\s*[–-]\s*){rom}\.)*)");
+    c.sub(
+        &rx(&format!(
+            r"(?<![\w.]){war_chain} (světová válka|světové války|světové válce|světovou válku|světovou válkou|světových válek|světových válkách)(?!\w)"
+        )),
+        &t,
+        |m| {
+            let (chain, noun) = (g(m, 1), g(m, 2));
+            let case = match noun {
+                "světová válka" => "nom",
+                "světové války" | "světových válek" => "gen",
+                "světové válce" | "světových válkách" => "loc",
+                "světovou válku" => "acc",
+                _ => "ins",
+            };
+            let roms = rx(r"([IVX]+)\.");
+            let mut ok = true;
+            let out = sub_plain(&roms, chain, |r| {
+                let n = roman(g(r, 1));
+                if !(1..=10).contains(&n) {
+                    ok = false;
+                    return None;
+                }
+                ordinal(n, "f", case)
+            });
+            if !ok {
+                return None;
+            }
+            Some(format!("{out} {noun}"))
+        },
+    )
 }
 
 fn cs_decade(t: String, c: &mut Ctx) -> String {

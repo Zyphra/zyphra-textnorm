@@ -17,6 +17,7 @@ use crate::text::{py_capitalize, py_strip};
 
 pub(super) const RULES: &[LangRule] = &[
     ("ru.latin", ru_latin),
+    ("ru.roman", ru_roman),
     ("ru.city", ru_city),
     ("ru.address", ru_address),
     ("ru.abbrev", ru_abbrev),
@@ -672,6 +673,105 @@ fn ru_latin(t: String, c: &mut Ctx) -> String {
             return None; // a unit after a number (100 Mbit), read by the grammar
         }
         Some(format!("\u{e000}{w}\u{e001}"))
+    })
+}
+
+/// Coordinated and inflected Roman ordinals before centuries, world wars, and common Russian ordinal nouns
+/// (e.g. `I и II мировая война`, `в I и II мировых войнах`, `XIX и XX века`, `в XIX и XX веках`).
+fn ru_roman(t: String, c: &mut Ctx) -> String {
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let chain_rx = format!(r"({rom}(?:(?:\s*(?:и|или|до)\s*|\s*,\s*|\s*[–-]\s*){rom})*)");
+    let pat = format!(
+        r"{SKIP}(?:{}{SP}+)?(?<![\w\-.]){chain_rx}{SP}+((?:[Мм]иров(?:ая|ой|ую|ых|ым|ыми){SP}+)?(?:вв?\.|[А-Яа-яЁё]+))(?![\w])",
+        *PREP_RX
+    );
+    c.sub(&rx(&pat), &t, |m| {
+        if skipped(m) {
+            return None;
+        }
+        let (prep, chain, tail) = (g(m, 1), g(m, 2), g(m, 3));
+        let p = prep.to_lowercase();
+        let tl = tail.to_lowercase();
+        let roms = rx(r"[IVX]+");
+        let count = roms.find_iter(chain).count();
+        let (gender, case, word_out): (&str, usize, String) = match tl.as_str() {
+            "век" => ("m", NOM, tail.to_string()),
+            "века" | "веков" => ("m", GEN, tail.to_string()),
+            "веку" | "векам" => ("m", DAT, tail.to_string()),
+            "веком" | "веками" => ("m", INS, tail.to_string()),
+            "веке" | "веках" => ("m", PREP, tail.to_string()),
+            "в." | "вв." => {
+                let c = match p.as_str() {
+                    "в" | "во" | "о" | "об" | "обо" | "при" => PREP,
+                    "к" | "ко" => DAT,
+                    "перед" | "между" => INS,
+                    "" => NOM,
+                    _ => GEN,
+                };
+                let plural = tl == "вв." || count >= 2;
+                let w = match (plural, c) {
+                    (false, NOM) => "век",
+                    (false, GEN) => "века",
+                    (false, DAT) => "веку",
+                    (false, INS) => "веком",
+                    (false, _) => "веке",
+                    (true, NOM) => "века",
+                    (true, GEN) => "веков",
+                    (true, DAT) => "векам",
+                    (true, INS) => "веками",
+                    (true, _) => "веках",
+                };
+                ("m", c, format!("{w}{}", drop_dot(tail, &t[end(m)..])))
+            }
+            "столетие" => ("n", NOM, tail.to_string()),
+            "столетия" | "столетий" => ("n", GEN, tail.to_string()),
+            "столетию" | "столетиям" => ("n", DAT, tail.to_string()),
+            "столетием" | "столетиями" => ("n", INS, tail.to_string()),
+            "столетии" | "столетиях" => ("n", PREP, tail.to_string()),
+            "мировая война" | "война" => ("f", NOM, tail.to_string()),
+            "мировой войны" | "мировых войн" | "войны" | "войн" => ("f", GEN, tail.to_string()),
+            "мировой войне" | "мировых войнах" | "войне" | "войнах" => {
+                let c = if matches!(p.as_str(), "в" | "во" | "о" | "об" | "при" | "на") { PREP } else { DAT };
+                ("f", c, tail.to_string())
+            }
+            "мировую войну" | "войну" => ("f", ACC, tail.to_string()),
+            "мировой войной" | "мировой войною" | "мировыми войнами" | "войной" | "войнами" => {
+                ("f", INS, tail.to_string())
+            }
+            _ if count >= 2 => {
+                let gc = match tl.as_str() {
+                    "часть" | "глава" | "степень" | "группа" | "категория" => Some(("f", NOM)),
+                    "части" | "главы" | "степени" | "группы" | "категории" => Some(("f", GEN)),
+                    "частях" | "главах" | "группе" | "группах" | "категориях" => Some(("f", PREP)),
+                    "класс" | "том" | "этап" | "уровень" | "раздел" => Some(("m", NOM)),
+                    "класса" | "тома" | "этапа" | "уровня" | "раздела" => Some(("m", GEN)),
+                    "классе" | "классах" | "томе" | "томах" | "этапе" | "этапах" | "уровне" | "разделе" => {
+                        Some(("m", PREP))
+                    }
+                    _ => None,
+                };
+                let (g, c) = gc?;
+                (g, c, tail.to_string())
+            }
+            _ => return None,
+        };
+        let mut ok = true;
+        let spoken_chain = super::super::sub_plain(&roms, chain, |r| {
+            let n = super::ko::roman_value(g(r, 0));
+            if !(1..=39).contains(&n) {
+                ok = false;
+                return None;
+            }
+            Some(ordinal(n as u64, case, gender))
+        });
+        if !ok {
+            return None;
+        }
+        let out = format!("{} {word_out}", lead(prep, &spoken_chain));
+        if count == 1 && words(&m[0], "ru") == out {
+            return None;
+        }
+        Some(out)
     })
 }
 

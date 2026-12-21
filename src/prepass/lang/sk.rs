@@ -674,18 +674,68 @@ fn roman(s: &str) -> u128 {
 }
 
 fn sk_century(t: String, c: &mut Ctx) -> String {
-    let case_of: &[(&str, &str)] =
-        &[("storočie", "nom"), ("storočia", "gen"), ("storočí", "loc"), ("storočím", "ins"), ("storočiu", "dat")];
-    c.sub(
-        &rx(r"\b(X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})\.? (storočie|storočia|storočí|storočím|storočiu)\b"),
+    let case_of: &[(&str, &str)] = &[
+        ("storočie", "nom"),
+        ("storočia", "gen"),
+        ("storočí", "loc"),
+        ("storočiach", "loc"),
+        ("storočím", "ins"),
+        ("storočiu", "dat"),
+    ];
+    let rom = r"(?:X{0,2}(?:IX|IV|VI{0,3}|I{1,3})|X{1,2})";
+    let chain_rx = format!(r"({rom}\.?(?:(?:\s*(?:a|i|alebo|až|do)\s*|\s*,\s*|\s*[–-]\s*){rom}\.?)*)");
+    let t = c.sub(
+        &rx(&format!(r"\b{chain_rx} (storočie|storočia|storočí|storočiach|storočím|storočiu)\b")),
         &t,
         |m| {
-            let n = roman(g(m, 1));
-            if !(1..=21).contains(&n) {
+            let (chain, noun) = (g(m, 1), g(m, 2));
+            let case = lookup(case_of, noun)?;
+            let roms = rx(r"([IVX]+)\.?");
+            let mut ok = true;
+            let out = sub_plain(&roms, chain, |r| {
+                let n = roman(g(r, 1));
+                if !(1..=21).contains(&n) {
+                    ok = false;
+                    return None;
+                }
+                ordinal(n, "n", case)
+            });
+            if !ok {
                 return None;
             }
-            let o = ordinal(n, "n", lookup(case_of, g(m, 2))?)?;
-            Some(format!("{o} {}", g(m, 2)))
+            Some(format!("{out} {noun}"))
+        },
+    );
+    // Single and coordinated dotted Roman ordinals before "svetová vojna" (all cases).
+    let war_chain = format!(r"({rom}\.(?:(?:\s*(?:a|i|alebo|až|do)\s*|\s*,\s*|\s*[–-]\s*){rom}\.)*)");
+    c.sub(
+        &rx(&format!(
+            r"(?<![\w.]){war_chain} (svetová vojna|svetovej vojny|svetovej vojne|svetovú vojnu|svetovou vojnou|svetových vojen|svetových vojnách)(?!\w)"
+        )),
+        &t,
+        |m| {
+            let (chain, noun) = (g(m, 1), g(m, 2));
+            let case = match noun {
+                "svetová vojna" => "nom",
+                "svetovej vojny" | "svetových vojen" => "gen",
+                "svetovej vojne" | "svetových vojnách" => "loc",
+                "svetovú vojnu" => "acc",
+                _ => "ins",
+            };
+            let roms = rx(r"([IVX]+)\.");
+            let mut ok = true;
+            let out = sub_plain(&roms, chain, |r| {
+                let n = roman(g(r, 1));
+                if !(1..=10).contains(&n) {
+                    ok = false;
+                    return None;
+                }
+                ordinal(n, "f", case)
+            });
+            if !ok {
+                return None;
+            }
+            Some(format!("{out} {noun}"))
         },
     )
 }

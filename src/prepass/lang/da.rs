@@ -204,7 +204,7 @@ pub(super) fn nordic_year(t: String, c: &mut Ctx, k: &YearCues) -> String {
         }
         let is_alpha = raw.chars().all(char::is_alphabetic);
         let is_lower = raw.chars().any(char::is_lowercase) && !raw.chars().any(char::is_uppercase);
-        if is_alpha && is_lower && !k.amount.contains(p.as_str()) && at_end {
+        if is_alpha && is_lower && !k.amount.contains(p.as_str()) && (at_end || k.after_ok.contains(nxt.as_str())) {
             return Some((k.say)(y));
         }
         None
@@ -490,12 +490,16 @@ fn da_abbrev(t: String, c: &mut Ctx) -> String {
 // ----------------------------------------------------------------------------------------------------- times (S09)
 
 fn hm(h: &str, mm: &str) -> String {
-    if mm == "00" { h.to_string() } else { format!("{h}:{mm}") }
+    if mm == "00" {
+        if h == "01" { "1".to_string() } else { h.to_string() }
+    } else {
+        format!("{h}:{mm}")
+    }
 }
 
 fn da_time(t: String, c: &mut Ctx) -> String {
     let p = r"\b([Kk]l\.?|[Kk]lokken) (\d{1,2})[.:]([0-5]\d)(?:\s?[–-]\s?(\d{1,2})[.:]([0-5]\d))?(?![\d]|[.,:]\d)";
-    c.sub(&rx(p), &t, |m| {
+    let t = c.sub(&rx(p), &t, |m| {
         if py_int(g(m, 2)) > 24 || (!g(m, 4).is_empty() && py_int(g(m, 4)) > 24) {
             return None;
         }
@@ -504,7 +508,9 @@ fn da_time(t: String, c: &mut Ctx) -> String {
             out = format!("{out}-{}", hm(g(m, 4), g(m, 5)));
         }
         Some(out)
-    })
+    });
+    // `kl. 01` would otherwise be read as `klokken nul en` instead of neuter `klokken et`.
+    c.sub_tpl(&rx(r"\b([Kk]l\.?|[Kk]lokken) 01(?![\d:/-]|[.,]\d)"), &t, r"\1 1")
 }
 
 // ------------------------------------------------------------------------------------------- dates, years (S07, S10)
