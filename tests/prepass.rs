@@ -246,6 +246,33 @@ fn ambiguous_numeric_boundaries() {
 }
 
 #[test]
+fn en_durations() {
+    let tn = Normalizer::new();
+    for (text, expected) in [
+        ("The run took 2h 15m.", "The run took two hours fifteen minutes."),
+        ("The video is 1m 30s long.", "The video is one minute thirty seconds long."),
+        ("The build took 90s.", "The build took ninety seconds."),
+        ("It takes 30s to load.", "It takes thirty seconds to load."),
+        ("Uptime: 4d 6h.", "Uptime: four days six hours."),
+        ("Done in 1h2m3s", "Done in one hour two minutes three seconds"),
+        ("A 2h 15m flight.", "A two hour fifteen minute flight."),
+        ("ETA: 3h 05m.", "ETA: three hours five minutes."),
+    ] {
+        assert_eq!(tn.normalize(text, "en"), expected, "{text}");
+    }
+    let pre = |text| zyphra_textnorm::prepass::apply(text, "en", &[] as &[&str]).0;
+    for text in [
+        "The wall is 15m high.",
+        "music from the 90s.",
+        "He is in his 30s.",
+        "After 1990s.",
+        "It took 90s fashion mainstream.",
+    ] {
+        assert_eq!(pre(text), text);
+    }
+}
+
+#[test]
 fn hits_name_the_rules() {
     let (out, hits) = zyphra_textnorm::prepass::apply("Loving it #blessed 😀", "en", &[] as &[&str]);
     assert_eq!(out, "Loving it blessed grinning face emoji");
