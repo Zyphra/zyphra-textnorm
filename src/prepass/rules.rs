@@ -9,7 +9,7 @@ use fancy_regex::Captures;
 use super::tables::{emoji_alias, emoji_list, emoji_name, html_unescape};
 use super::{
     Ctx, after, before, chars_after, chars_before, commas, english, full, g, is_alnum, matches_at_start,
-    ordinal_digits, py_int, py_int_str, py_rstrip, py_strip, rx, search,
+    ordinal_digits, py_int, py_int_str, py_rstrip, py_strip, rx, search, sub_plain,
 };
 use crate::text::is_py_space;
 
@@ -1337,6 +1337,35 @@ pub(super) fn en_units(t: T, c: &mut Ctx) -> T {
         let w = m.get(0).expect("group 0");
         if w.as_str().ends_with('.') && matches_at_start(r"\s*$|\s+[A-Z]", &t[w.end()..]) { "." } else { "" }
     };
+    // 2h 15m → 2 hours 15 minutes: only adjacent units, so a lone 15m stays metres
+    let cur = t.clone();
+    let chain = rx(
+        r"(?<![\w.,:/$€£¥₹-])(?:(?:\d+d[ \t]?)?\d+h[ \t]?[0-5]?\dm(?:[ \t]?[0-5]?\ds)?|\d+d[ \t]?\d+h|[0-5]?\dm[ \t]?[0-5]?\ds)(?![\w/]|[.,]\d)",
+    );
+    t = c.sub(&chain, &cur, |m| {
+        let whole = m.get(0).expect("group 0").as_str();
+        let one = adjectival(&cur, m);
+        let said = sub_plain(&rx(r"(\d+)([dhms])[ \t]?"), whole, |p| {
+            let (s, pl) = match g(p, 2) {
+                "d" => ("day", "days"),
+                "h" => ("hour", "hours"),
+                "m" => ("minute", "minutes"),
+                _ => ("second", "seconds"),
+            };
+            let n = g(p, 1).trim_start_matches('0'); // 05m → 5 minutes
+            let n = if n.is_empty() { "0" } else { n };
+            Some(format!("{n} {} ", if one { s } else { plur(n, s, pl) }))
+        });
+        Some(said.trim_end().to_string())
+    });
+    // a lone 90s is a decade unless a duration word leads to it and no noun follows
+    let cur = t.clone();
+    let secs = rx(r"(?<![\w.,:/$€£¥₹-])(\d{1,3})s(?=$|\n|[.,;:!?)](?!\w)|[ \t]+(?:to|long|longer)\b)");
+    t = c.sub(&secs, &cur, |m| {
+        let start = m.get(0).expect("group 0").start();
+        search(r"(?i)\b(?:take|takes|took|taking|lasts|lasted|after|every)[ \t]+$", &cur[..start])
+            .then(|| format!("{} {}", g(m, 1), plur(g(m, 1), "second", "seconds")))
+    });
     // 0900 hrs → oh nine hundred hours; at 1430 hours → fourteen thirty hours
     let cur = t.clone();
     t = c.sub(&rx(r"(?<![\w.:,])([0-2][0-9])([0-5][0-9])\s?(?:hrs?\.?|hours|HRS)(?![A-Za-z/])"), &cur, |m| {
